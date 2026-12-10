@@ -1,0 +1,62 @@
+name: iKernel (diagnostic)
+
+# 只编 ikernel（libikernel.so），用于诊断/验证；不需要 macOS。
+# 产物：ikernel-diag（含 libikernel.so）
+
+on:
+  workflow_dispatch:
+    inputs:
+      ndk_version:
+        description: 'Android NDK 版本'
+        required: true
+        type: string
+        default: '29.0.14206865'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ github.event.inputs.ndk_version }}
+          add-to-path: true
+
+      - name: 配置与编译 ikernel（arm64）
+        run: |
+          set -e
+          NDK="${{ steps.ndk.outputs.ndk-path }}"
+          echo "NDK=$NDK"
+          ls "$NDK/build/cmake/android.toolchain.cmake"
+          cmake -S . -B build-diag \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-31 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-diag --target ikernel -j"$(nproc)"
+
+      - name: 核对产物
+        run: |
+          FILE=$(find build-diag -name ikernel -type f | head -1)
+          echo "built: $FILE"
+          ls -lh "$FILE"
+          "$OLDPWD" 2>/dev/null || true
+          # 记录诊断标记是否在二进制里
+          grep -c IDROID_DIAG "$FILE" || true
+
+      - name: 重命名为 libikernel.so 并上传
+        run: |
+          FILE=$(find build-diag -name ikernel -type f | head -1)
+          mkdir -p out
+          cp "$FILE" out/libikernel.so
+          ls -lh out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ikernel-diag
+          path: out/libikernel.so
+          if-no-files-found: error
