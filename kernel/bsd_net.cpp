@@ -453,6 +453,15 @@ Sys necp_action(const uint64_t* a) {
       if (!fill_random(buf + 16, 16)) return Sys::fail(d::EIO_);
       buf[25] |= 1;
       return Sys::ok();
+    case 11: {
+      /* COPY_STATISTICS：路径监视器会反复调用；未实现时返回 ENOTSUP 会让它死循环、
+         上层应用因此拿不到稳定的网络路径。这里返回全 0 的统计（合法且无副作用）。 */
+      if (size < 72) return Sys::fail(d::EINVAL_);
+      memset(buf, 0, size);
+      logf("IDROID_DIAG necp_action[pid %d]: COPY_STATISTICS op=11 -> %zu zeroed",
+           (int)getpid(), size);
+      return Sys::ok(size);
+    }
     default:
       logf("IDROID_DIAG necp_action: unsupported op=%llu", (unsigned long long)a[1]);
       return Sys::fail(d::ENOTSUP_);
