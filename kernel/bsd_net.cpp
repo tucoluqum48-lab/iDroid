@@ -561,6 +561,26 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         *out = Sys::ok();  // PF_SYSTEM control socket
       else if (e) *out = Sys::fail(e);
       else *out = n == B_bind ? host(bind(fd, addr.ptr(), addr.len)) : connect_socket(fd, addr);
+      if (n != B_bind) {
+        int type = -1;
+        socklen_t tl = sizeof type;
+        getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl);
+        char host_s[64] = "?";
+        int port = 0;
+        if (!e && addr.storage.ss_family == AF_INET) {
+          auto* sin = reinterpret_cast<sockaddr_in*>(addr.ptr());
+          inet_ntop(AF_INET, &sin->sin_addr, host_s, sizeof host_s);
+          port = ntohs(sin->sin_port);
+        } else if (!e && addr.storage.ss_family == AF_INET6) {
+          auto* sin6 = reinterpret_cast<sockaddr_in6*>(addr.ptr());
+          inet_ntop(AF_INET6, &sin6->sin6_addr, host_s, sizeof host_s);
+          port = ntohs(sin6->sin6_port);
+        }
+        logf("IDROID_DIAG connect[pid %d]: %s:%d type=%s rc=%d err=%d exe=%.40s",
+             (int)getpid(), host_s, port,
+             type == SOCK_STREAM ? "tcp" : (type == SOCK_DGRAM ? "udp" : "?"),
+             out->err ? -1 : 0, out->err, g_exe_path);
+      }
       return true;
     }
     case B_getsockname: case B_getpeername: case B_recvfrom: case B_recvfrom_nocancel: {
