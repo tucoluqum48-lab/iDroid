@@ -636,6 +636,14 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         if (a[6]) *gp<size_t>(a[6]) = 0;
         if (a[7]) *gp<uint32_t>(a[7]) = 1;
       }
+      /* Darwin 的 connectx(2) 不会向调用者返回 EINPROGRESS：非阻塞连接的"进行中"
+         状态由 EVFILT_WRITE 汇报。这里把 EINPROGRESS 归一化为成功，
+         否则 Network.framework 会把每次还在握手的连接当成硬失败并重试。 */
+      if (out->err == d::EINPROGRESS_) {
+        logf("IDROID_DIAG connectx[pid %d]: fd=%d EINPROGRESS -> ok (darwin semantics)",
+             (int)getpid(), fd);
+        *out = Sys::ok();
+      }
       return true;
     }
     case B_bind: case B_connect: case B_connect_nocancel: {
