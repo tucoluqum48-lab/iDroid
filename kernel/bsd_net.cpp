@@ -557,6 +557,21 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
     case B_bind: case B_connect: case B_connect_nocancel: {
       Address addr;
       int e = addr.read(a[1], a[2]);
+      char diag_host[64] = "?";
+      int diag_port = 0;
+      int diag_family = -1;
+      if (!e) {
+        diag_family = addr.storage.ss_family;
+        if (addr.storage.ss_family == AF_INET) {
+          auto* sin = reinterpret_cast<sockaddr_in*>(addr.ptr());
+          inet_ntop(AF_INET, &sin->sin_addr, diag_host, sizeof diag_host);
+          diag_port = ntohs(sin->sin_port);
+        } else if (addr.storage.ss_family == AF_INET6) {
+          auto* sin6 = reinterpret_cast<sockaddr_in6*>(addr.ptr());
+          inet_ntop(AF_INET6, &sin6->sin6_addr, diag_host, sizeof diag_host);
+          diag_port = ntohs(sin6->sin6_port);
+        }
+      }
       if (e == d::EAFNOSUPPORT_ && n != B_bind && gp<uint8_t>(a[1])[1] == 32)
         *out = Sys::ok();  // PF_SYSTEM control socket
       else if (e) *out = Sys::fail(e);
@@ -565,21 +580,10 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         int type = -1;
         socklen_t tl = sizeof type;
         getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl);
-        char host_s[64] = "?";
-        int port = 0;
-        if (!e && addr.storage.ss_family == AF_INET) {
-          auto* sin = reinterpret_cast<sockaddr_in*>(addr.ptr());
-          inet_ntop(AF_INET, &sin->sin_addr, host_s, sizeof host_s);
-          port = ntohs(sin->sin_port);
-        } else if (!e && addr.storage.ss_family == AF_INET6) {
-          auto* sin6 = reinterpret_cast<sockaddr_in6*>(addr.ptr());
-          inet_ntop(AF_INET6, &sin6->sin6_addr, host_s, sizeof host_s);
-          port = ntohs(sin6->sin6_port);
-        }
-        logf("IDROID_DIAG connect[pid %d]: %s:%d type=%s rc=%d err=%d exe=%.40s",
-             (int)getpid(), host_s, port,
+        logf("IDROID_DIAG connect[pid %d]: %s:%d fam=%d type=%s err=%d exe=%.40s",
+             (int)getpid(), diag_host, diag_port, diag_family,
              type == SOCK_STREAM ? "tcp" : (type == SOCK_DGRAM ? "udp" : "?"),
-             out->err ? -1 : 0, out->err, g_exe_path);
+             out->err, g_exe_path);
       }
       return true;
     }
@@ -611,9 +615,27 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
     case B_sendto: case B_sendto_nocancel: {
       Address addr;
       int e = a[4] ? addr.read(a[4], a[5]) : 0;
+      char dh[64] = "?";
+      int dp = 0;
+      if (!e && a[4]) {
+        if (addr.storage.ss_family == AF_INET) {
+          auto* sin = reinterpret_cast<sockaddr_in*>(addr.ptr());
+          inet_ntop(AF_INET, &sin->sin_addr, dh, sizeof dh);
+          dp = ntohs(sin->sin_port);
+        } else if (addr.storage.ss_family == AF_INET6) {
+          auto* sin6 = reinterpret_cast<sockaddr_in6*>(addr.ptr());
+          inet_ntop(AF_INET6, &sin6->sin6_addr, dh, sizeof dh);
+          dp = ntohs(sin6->sin6_port);
+        }
+      }
       int sflags = MSG_NOSIGNAL | message_flags(a[3]) | (is_inert_ctl(fd) ? MSG_DONTWAIT : 0);
       *out = e ? Sys::fail(e) : host(sendto(fd, gp<void>(a[1]), a[2], sflags,
                                             a[4] ? addr.ptr() : nullptr, a[4] ? addr.len : 0));
+      if (out->err || dp == 443 || dp == 80) {
+        logf("IDROID_DIAG sendto[pid %d]: %s:%d len=%llu rc=%lld err=%d exe=%.40s",
+             (int)getpid(), dh, dp, (unsigned long long)a[2],
+             (long long)out->v0, out->err, g_exe_path);
+      }
       return true;
     }
     case B_sendmsg: case B_sendmsg_nocancel: case B_recvmsg: case B_recvmsg_nocancel:
