@@ -151,9 +151,22 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
   if (!receive) {
     if (h.control_len) return Sys::fail(d::ENOTSUP_);
     int sflags = flags | MSG_NOSIGNAL | (is_inert_ctl(fd) ? MSG_DONTWAIT : 0);
-    return host(sendmsg(fd, &msg, sflags));
+    uint64_t total = 0;
+    for (int32_t i = 0; i < h.count; ++i) total += h.iov[i].iov_len;
+    Sys r = host(sendmsg(fd, &msg, sflags));
+    logf("IDROID_DIAG sendmsg[pid %d]: fd=%d iovs=%d len=%llu name=%d rc=%lld err=%d exe=%.40s",
+         (int)getpid(), fd, h.count, (unsigned long long)total, h.name ? 1 : 0,
+         (long long)r.v0, r.err, g_exe_path);
+    return r;
   }
   ssize_t r = recvmsg(fd, &msg, flags);
+  {
+    int e_rcv = (r < 0) ? errno : 0;
+    uint64_t want = 0;
+    for (int32_t i = 0; i < h.count; ++i) want += h.iov[i].iov_len;
+    logf("IDROID_DIAG recvmsg[pid %d]: fd=%d want=%llu rc=%lld err=%d exe=%.40s",
+         (int)getpid(), fd, (unsigned long long)want, (long long)r, e_rcv, g_exe_path);
+  }
   if (r < 0 && errno == EFAULT) {
     bool prepared = false;
     for (int32_t i = 0; i < h.count; ++i) {
