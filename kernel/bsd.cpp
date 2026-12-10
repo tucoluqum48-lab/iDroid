@@ -901,6 +901,17 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         logf("  write fd %d: %s", static_cast<int>(a[0]), t);
       }
       long r = write(static_cast<int>(a[0]), gp<void>(a[1]), a[2]);
+      {
+        int fd_w = static_cast<int>(a[0]);
+        int is_sock = 0;
+        struct stat st_w {};
+        if (fstat(fd_w, &st_w) == 0 && S_ISSOCK(st_w.st_mode)) {
+          is_sock = 1;
+          logf("IDROID_DIAG write-sock[pid %d]: fd=%d len=%llu rc=%ld err=%d",
+               (int)getpid(), fd_w, (unsigned long long)a[2], r, r < 0 ? errno : 0);
+        }
+        (void)is_sock;
+      }
       if (r < 0 && errno == EBADF && (a[0] == 1 || a[0] == 2)) {
         // stdout/stderr closed by the guest's setup: keep the text in the kernel log.
         logf("[pid %d fd %d] %.*s", proc::self_pid(), static_cast<int>(a[0]),
