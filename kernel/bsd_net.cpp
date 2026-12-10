@@ -2,6 +2,7 @@
 
 // Darwin Internet sockets and Network.framework's network path queries.
 #include <arpa/inet.h>
+#include <cerrno>
 #include <fcntl.h>
 #include <netinet/tcp.h>
 #include <sys/eventfd.h>
@@ -371,18 +372,28 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
 // A UDP connect selects a route without sending any packets.
 bool ipv4_route() {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return false;
+  if (fd < 0) {
+    logf("IDROID_DIAG ipv4_route: socket() failed errno=%d", errno);
+    return false;
+  }
   sockaddr_in dst{};
   dst.sin_family = AF_INET;
   dst.sin_port = htons(80);
   dst.sin_addr.s_addr = htonl(0xc0000201);
-  bool ok = connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) == 0;
+  int rc = connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst);
+  int e = errno;
   close(fd);
-  return ok;
+  logf("IDROID_DIAG ipv4_route: connect rc=%d errno=%d -> up=%d", rc, rc ? e : 0, rc == 0);
+  return rc == 0;
 }
 
 Sys necp_action(const uint64_t* a) {
-  if (fcntl(static_cast<int>(a[0]), F_GETFD) < 0) return Sys::fail(d::EBADF_);
+  logf("IDROID_DIAG necp_action: op=%llu idlen=%llu buflen=%llu",
+       (unsigned long long)a[1], (unsigned long long)a[3], (unsigned long long)a[5]);
+  if (fcntl(static_cast<int>(a[0]), F_GETFD) < 0) {
+    logf("IDROID_DIAG necp_action: bad fd");
+    return Sys::fail(d::EBADF_);
+  }
   auto* id = gp<uint8_t>(a[2]);
   auto* buf = gp<uint8_t>(a[4]);
   size_t size = a[5];
@@ -418,6 +429,8 @@ Sys necp_action(const uint64_t* a) {
       struct __attribute__((packed)) Field { uint8_t type; uint32_t length, value; };
       bool up = ipv4_route();
       Field result[] = {{7, 4, up ? 0x24u : 0u}, {2, 4, 1}, {5, 4, kInterfaceIndex}, {10, 4, 1500}};
+      logf("IDROID_DIAG necp_action: GET_RESULT op=%llu up=%d field7=0x%x size=%zu",
+           (unsigned long long)a[1], up, up ? 0x24u : 0u, size);
       if (size < sizeof result) return Sys::fail(d::ERANGE_);
       memcpy(buf, result, sizeof result);
       return Sys::ok(sizeof result);
@@ -427,7 +440,9 @@ Sys necp_action(const uint64_t* a) {
       if (!fill_random(buf + 16, 16)) return Sys::fail(d::EIO_);
       buf[25] |= 1;
       return Sys::ok();
-    default: return Sys::fail(d::ENOTSUP_);
+    default:
+      logf("IDROID_DIAG necp_action: unsupported op=%llu", (unsigned long long)a[1]);
+      return Sys::fail(d::ENOTSUP_);
   }
 }
 }  // namespace
