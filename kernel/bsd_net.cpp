@@ -388,8 +388,8 @@ bool ipv4_route() {
 }
 
 Sys necp_action(const uint64_t* a) {
-  logf("IDROID_DIAG necp_action: op=%llu idlen=%llu buflen=%llu",
-       (unsigned long long)a[1], (unsigned long long)a[3], (unsigned long long)a[5]);
+  logf("IDROID_DIAG necp_action[pid %d]: op=%llu idlen=%llu buflen=%llu",
+       (int)getpid(), (unsigned long long)a[1], (unsigned long long)a[3], (unsigned long long)a[5]);
   if (fcntl(static_cast<int>(a[0]), F_GETFD) < 0) {
     logf("IDROID_DIAG necp_action: bad fd");
     return Sys::fail(d::EBADF_);
@@ -472,9 +472,17 @@ Sys resolve4(const uint64_t* a) {
   char query[320];
   int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", int(a[5]), name) + 1;
   char status[4];
-  if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0 &&
-      send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
-      !memcmp(status, "222", 4)) {
+  int c_rc = connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server);
+  int c_err = c_rc ? errno : 0;
+  ssize_t s_rc = -1;
+  int r_rc = -1;
+  if (c_rc == 0) {
+    s_rc = send(fd, query, n, MSG_NOSIGNAL);
+    if (s_rc == (ssize_t)n) r_rc = recv(fd, status, 4, MSG_WAITALL);
+  }
+  logf("IDROID_DIAG resolve4[pid %d]: name=%.80s connect=%d(errno=%d) send=%zd recv=%d status=%.4s",
+       (int)getpid(), name, c_rc, c_err, s_rc, r_rc, r_rc == 4 ? status : "????");
+  if (c_rc == 0 && s_rc == (ssize_t)n && r_rc == 4 && !memcmp(status, "222", 4)) {
     // Presence, flags, family, type, protocol and address length are big-endian.
     // The sockaddr itself is native. No canonical name was requested.
     uint32_t present;
@@ -488,6 +496,7 @@ Sys resolve4(const uint64_t* a) {
       *len += 4;
     }
   }
+  logf("IDROID_DIAG resolve4[pid %d]: %.80s -> %zu address(es)", (int)getpid(), name, *len / 4);
   close(fd);
   return Sys::ok();
 }
