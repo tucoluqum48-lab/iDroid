@@ -530,9 +530,35 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       if (a[7] && !vm::range_in_guest(a[7], sizeof(uint32_t))) { *out = Sys::fail(d::EFAULT_); return true; }
       Endpoints ep;
       memcpy(&ep, gp<void>(a[1]), sizeof ep);
-      if ((ep.srcif && ep.srcif != kInterfaceIndex) || a[5]) { *out = Sys::fail(d::ENOTSUP_); return true; }
       Address dst, src;
-      int e = dst.read(ep.dst, ep.dst_len);
+      int e0 = dst.read(ep.dst, ep.dst_len);
+      {
+        char dh[64] = "?";
+        int dp = 0;
+        int fam = -1;
+        if (!e0) {
+          fam = dst.storage.ss_family;
+          if (fam == AF_INET) {
+            auto* sin = reinterpret_cast<sockaddr_in*>(dst.ptr());
+            inet_ntop(AF_INET, &sin->sin_addr, dh, sizeof dh);
+            dp = ntohs(sin->sin_port);
+          } else if (fam == AF_INET6) {
+            auto* sin6 = reinterpret_cast<sockaddr_in6*>(dst.ptr());
+            inet_ntop(AF_INET6, &sin6->sin6_addr, dh, sizeof dh);
+            dp = ntohs(sin6->sin6_port);
+          }
+        }
+        int type = -1;
+        socklen_t tl = sizeof type;
+        getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl);
+        logf("IDROID_DIAG connectx[pid %d]: dst=%s:%d fam=%d type=%s srcif=%u flags=%llu readerr=%d exe=%.40s",
+             (int)getpid(), dh, dp, fam,
+             type == SOCK_STREAM ? "tcp" : (type == SOCK_DGRAM ? "udp" : "?"),
+             ep.srcif, (unsigned long long)a[5], e0, g_exe_path);
+      }
+      /* 诊断版：不再因为 flags(a[5]) 直接 ENOTSUP，改为放行并继续 */
+      if (ep.srcif && ep.srcif != kInterfaceIndex) { *out = Sys::fail(d::ENOTSUP_); return true; }
+      int e = e0;
       // WebKit retries QUIC path migration indefinitely without NECP flow
       // registrations. Let its TCP candidate win before it starts migrating.
       if (!e && dst.storage.ss_family == AF_INET &&
