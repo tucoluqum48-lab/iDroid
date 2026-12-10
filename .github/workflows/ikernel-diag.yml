@@ -1,16 +1,8 @@
 name: iKernel (diagnostic)
 
 # 只编 ikernel（libikernel.so），用于诊断/验证；不需要 macOS。
-# 产物：ikernel-diag（含 libikernel.so）
-
 on:
   workflow_dispatch:
-    inputs:
-      ndk_version:
-        description: 'Android NDK 版本'
-        required: true
-        type: string
-        default: '29.0.14206865'
 
 jobs:
   build:
@@ -19,19 +11,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装 NDK
-        uses: nttld/setup-ndk@v1
+      - name: 选择 NDK（优先使用 runner 预装）
         id: ndk
-        with:
-          ndk-version: ${{ github.event.inputs.ndk_version }}
-          add-to-path: true
+        run: |
+          set -e
+          CAND=""
+          for d in "$ANDROID_NDK_LATEST_HOME" "$ANDROID_NDK_HOME" "$ANDROID_HOME/ndk"/* /usr/local/lib/android/sdk/ndk/*; do
+            [ -d "$d" ] || continue
+            if [ -f "$d/build/cmake/android.toolchain.cmake" ]; then CAND="$d"; break; fi
+          done
+          if [ -z "$CAND" ]; then
+            echo "未找到预装 NDK，安装 r27c"
+            curl -sL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+            mkdir -p /opt/ndk && unzip -q /tmp/ndk.zip -d /opt/ndk
+            CAND="/opt/ndk/android-ndk-r27c"
+          fi
+          echo "NDK=$CAND"
+          echo "ndk=$CAND" >> "$GITHUB_OUTPUT"
 
       - name: 配置与编译 ikernel（arm64）
         run: |
           set -e
-          NDK="${{ steps.ndk.outputs.ndk-path }}"
-          echo "NDK=$NDK"
-          ls "$NDK/build/cmake/android.toolchain.cmake"
+          NDK="${{ steps.ndk.outputs.ndk }}"
           cmake -S . -B build-diag \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
@@ -39,18 +40,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build-diag --target ikernel -j"$(nproc)"
 
-      - name: 核对产物
+      - name: 核对与打包
         run: |
+          set -e
           FILE=$(find build-diag -name ikernel -type f | head -1)
-          echo "built: $FILE"
           ls -lh "$FILE"
-          "$OLDPWD" 2>/dev/null || true
-          # 记录诊断标记是否在二进制里
-          grep -c IDROID_DIAG "$FILE" || true
-
-      - name: 重命名为 libikernel.so 并上传
-        run: |
-          FILE=$(find build-diag -name ikernel -type f | head -1)
+          echo "诊断标记计数: $(grep -c IDROID_DIAG "$FILE" || true)"
           mkdir -p out
           cp "$FILE" out/libikernel.so
           ls -lh out/
