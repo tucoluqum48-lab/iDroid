@@ -154,6 +154,23 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
     uint64_t total = 0;
     for (int32_t i = 0; i < h.count; ++i) total += h.iov[i].iov_len;
     Sys r = host(sendmsg(fd, &msg, sflags));
+    {
+      sockaddr_storage ss{}; socklen_t sl = sizeof ss;
+      char ph[64] = "-"; int pp = 0;
+      if (getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &sl) == 0) {
+        if (ss.ss_family == AF_INET) {
+          auto* sin = reinterpret_cast<sockaddr_in*>(&ss);
+          inet_ntop(AF_INET, &sin->sin_addr, ph, sizeof ph); pp = ntohs(sin->sin_port);
+        } else if (ss.ss_family == AF_INET6) {
+          auto* sin6 = reinterpret_cast<sockaddr_in6*>(&ss);
+          inet_ntop(AF_INET6, &sin6->sin6_addr, ph, sizeof ph); pp = ntohs(sin6->sin6_port);
+        }
+      }
+      if (pp == 443) {
+        logf("IDROID_DIAG sendmsg-peer[pid %d]: fd=%d peer=%s:%d len=%llu rc=%lld err=%d",
+             (int)getpid(), fd, ph, pp, (unsigned long long)total, (long long)r.v0, r.err);
+      }
+    }
     logf("IDROID_DIAG sendmsg[pid %d]: fd=%d iovs=%d len=%llu name=%d rc=%lld err=%d exe=%.40s",
          (int)getpid(), fd, h.count, (unsigned long long)total, h.name ? 1 : 0,
          (long long)r.v0, r.err, g_exe_path);
@@ -596,6 +613,25 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         if (!e && bind(fd, src.ptr(), src.len) < 0) e = d::err(errno);
       }
       *out = e ? Sys::fail(e) : connect_socket(fd, dst);
+      {
+        char ph[64] = "?";
+        int pp = 0;
+        sockaddr_storage ss{};
+        socklen_t sl = sizeof ss;
+        if (getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &sl) == 0) {
+          if (ss.ss_family == AF_INET) {
+            auto* sin = reinterpret_cast<sockaddr_in*>(&ss);
+            inet_ntop(AF_INET, &sin->sin_addr, ph, sizeof ph);
+            pp = ntohs(sin->sin_port);
+          } else if (ss.ss_family == AF_INET6) {
+            auto* sin6 = reinterpret_cast<sockaddr_in6*>(&ss);
+            inet_ntop(AF_INET6, &sin6->sin6_addr, ph, sizeof ph);
+            pp = ntohs(sin6->sin6_port);
+          }
+        }
+        logf("IDROID_DIAG connectx-result[pid %d]: fd=%d err=%d peer=%s:%d exe=%.40s",
+             (int)getpid(), fd, out->err, ph, pp, g_exe_path);
+      }
       if (!out->err || out->err == d::EINPROGRESS_) {
         if (a[6]) *gp<size_t>(a[6]) = 0;
         if (a[7]) *gp<uint32_t>(a[7]) = 1;
