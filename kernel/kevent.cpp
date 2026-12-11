@@ -695,14 +695,6 @@ int apply(int kq, const Kev& c) {
       case EVFILT_READ:
       case EVFILT_WRITE:
         if (fcntl(static_cast<int>(c.ident), F_GETFD) < 0) { detach_knote(i); return d::EBADF_; }
-        {
-          int fl = fcntl(static_cast<int>(c.ident), F_GETFL);
-          int avail0 = 0;
-          ioctl(static_cast<int>(c.ident), FIONREAD, &avail0);
-          logf("IDROID_DIAG kevent-reg[pid %d]: fd=%d filt=%s avail=%d nonblock=%d",
-               (int)getpid(), (int)c.ident, c.filter == EVFILT_READ ? "read" : "write",
-               avail0, (fl >= 0 && (fl & O_NONBLOCK)) ? 1 : 0);
-        }
         epoll_arm(i);
         break;
       case EVFILT_SOCK:
@@ -820,8 +812,6 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
         avail = !getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) && listening ? 1 : 0;
       }
       out->data = avail;
-      logf("IDROID_DIAG kevent-fire[pid %d]: fd=%d filt=%s avail=%d",
-           (int)getpid(), fd, k.kev.filter == EVFILT_READ ? "read" : "write", avail);
       k.active = false;  // re-armed below; level-triggered through EPOLLONESHOT
       break;
     }
@@ -1542,11 +1532,7 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
       }
       return trap::Sys::ok(static_cast<uint64_t>(n));
     }
-    if (!will_wait) {
-      logf("IDROID_DIAG kevent-empty[pid %d]: kq=%d nevents=%d timeout_ns=%lld (IMMEDIATE or nothing armed)",
-           (int)getpid(), kq, nevents, (long long)timeout_ns);
-      return trap::Sys::ok(0);
-    }
+    if (!will_wait) return trap::Sys::ok(0);
     struct timespec rel, *tp = nullptr;
     if (timeout_ns > 0) {
       struct timespec now;
@@ -1554,8 +1540,6 @@ trap::Sys kevent(trap::Ctx& c, int which, const uint64_t* a) {
       int64_t left = (deadline.tv_sec - now.tv_sec) * 1000000000ll + (deadline.tv_nsec - now.tv_nsec);
       if (left <= 0) {
         g_kqs[kq].waiters.fetch_sub(1, std::memory_order_relaxed);
-        logf("IDROID_DIAG kevent-timeout[pid %d]: kq=%d nevents=%d (no event before deadline)",
-             (int)getpid(), kq, nevents);
         return trap::Sys::ok(0);
       }
       rel = {static_cast<time_t>(left / 1000000000), static_cast<long>(left % 1000000000)};
