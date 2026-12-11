@@ -499,6 +499,8 @@ static void log_address_image(const char* what, uint64_t addr) {
 
 void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
   auto& m = uc->uc_mcontext;
+  logf("ikernel: CRASH_ENTER sig=%d why=%s pid=%d exe=%s", sig, why ? why : "?", proc::self_pid(),
+       g_exe_path);
   if (sig == SIGTRAP || sig == SIGSEGV) kevent::dump_recent();
   logf("ikernel: guest %s (%s pid %d): signal %d code %d pc %#llx lr %#llx sp %#llx fault %#llx", why,
        g_exe_path, proc::self_pid(), sig, si->si_code, (unsigned long long)m.pc, (unsigned long long)m.regs[30],
