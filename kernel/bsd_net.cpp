@@ -2,7 +2,6 @@
 
 // Darwin Internet sockets and Network.framework's network path queries.
 #include <arpa/inet.h>
-#include <cerrno>
 #include <fcntl.h>
 #include <netinet/tcp.h>
 #include <sys/eventfd.h>
@@ -151,39 +150,9 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
   if (!receive) {
     if (h.control_len) return Sys::fail(d::ENOTSUP_);
     int sflags = flags | MSG_NOSIGNAL | (is_inert_ctl(fd) ? MSG_DONTWAIT : 0);
-    uint64_t total = 0;
-    for (int32_t i = 0; i < h.count; ++i) total += h.iov[i].iov_len;
-    Sys r = host(sendmsg(fd, &msg, sflags));
-    {
-      sockaddr_storage ss{}; socklen_t sl = sizeof ss;
-      char ph[64] = "-"; int pp = 0;
-      if (getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &sl) == 0) {
-        if (ss.ss_family == AF_INET) {
-          auto* sin = reinterpret_cast<sockaddr_in*>(&ss);
-          inet_ntop(AF_INET, &sin->sin_addr, ph, sizeof ph); pp = ntohs(sin->sin_port);
-        } else if (ss.ss_family == AF_INET6) {
-          auto* sin6 = reinterpret_cast<sockaddr_in6*>(&ss);
-          inet_ntop(AF_INET6, &sin6->sin6_addr, ph, sizeof ph); pp = ntohs(sin6->sin6_port);
-        }
-      }
-      if (pp == 443) {
-        logf("IDROID_DIAG sendmsg-peer[pid %d]: fd=%d peer=%s:%d len=%llu rc=%lld err=%d",
-             (int)getpid(), fd, ph, pp, (unsigned long long)total, (long long)r.v0, r.err);
-      }
-    }
-    logf("IDROID_DIAG sendmsg[pid %d]: fd=%d iovs=%d len=%llu name=%d rc=%lld err=%d exe=%.40s",
-         (int)getpid(), fd, h.count, (unsigned long long)total, h.name ? 1 : 0,
-         (long long)r.v0, r.err, g_exe_path);
-    return r;
+    return host(sendmsg(fd, &msg, sflags));
   }
   ssize_t r = recvmsg(fd, &msg, flags);
-  {
-    int e_rcv = (r < 0) ? errno : 0;
-    uint64_t want = 0;
-    for (int32_t i = 0; i < h.count; ++i) want += h.iov[i].iov_len;
-    logf("IDROID_DIAG recvmsg[pid %d]: fd=%d want=%llu rc=%lld err=%d exe=%.40s",
-         (int)getpid(), fd, (unsigned long long)want, (long long)r, e_rcv, g_exe_path);
-  }
   if (r < 0 && errno == EFAULT) {
     bool prepared = false;
     for (int32_t i = 0; i < h.count; ++i) {
@@ -402,28 +371,18 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
 // A UDP connect selects a route without sending any packets.
 bool ipv4_route() {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) {
-    logf("IDROID_DIAG ipv4_route: socket() failed errno=%d", errno);
-    return false;
-  }
+  if (fd < 0) return false;
   sockaddr_in dst{};
   dst.sin_family = AF_INET;
   dst.sin_port = htons(80);
   dst.sin_addr.s_addr = htonl(0xc0000201);
-  int rc = connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst);
-  int e = errno;
+  bool ok = connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) == 0;
   close(fd);
-  logf("IDROID_DIAG ipv4_route: connect rc=%d errno=%d -> up=%d", rc, rc ? e : 0, rc == 0);
-  return rc == 0;
+  return ok;
 }
 
 Sys necp_action(const uint64_t* a) {
-  logf("IDROID_DIAG necp_action[pid %d]: op=%llu idlen=%llu buflen=%llu",
-       (int)getpid(), (unsigned long long)a[1], (unsigned long long)a[3], (unsigned long long)a[5]);
-  if (fcntl(static_cast<int>(a[0]), F_GETFD) < 0) {
-    logf("IDROID_DIAG necp_action: bad fd");
-    return Sys::fail(d::EBADF_);
-  }
+  if (fcntl(static_cast<int>(a[0]), F_GETFD) < 0) return Sys::fail(d::EBADF_);
   auto* id = gp<uint8_t>(a[2]);
   auto* buf = gp<uint8_t>(a[4]);
   size_t size = a[5];
@@ -459,8 +418,6 @@ Sys necp_action(const uint64_t* a) {
       struct __attribute__((packed)) Field { uint8_t type; uint32_t length, value; };
       bool up = ipv4_route();
       Field result[] = {{7, 4, up ? 0x24u : 0u}, {2, 4, 1}, {5, 4, kInterfaceIndex}, {10, 4, 1500}};
-      logf("IDROID_DIAG necp_action: GET_RESULT op=%llu up=%d field7=0x%x size=%zu",
-           (unsigned long long)a[1], up, up ? 0x24u : 0u, size);
       if (size < sizeof result) return Sys::fail(d::ERANGE_);
       memcpy(buf, result, sizeof result);
       return Sys::ok(sizeof result);
@@ -471,17 +428,13 @@ Sys necp_action(const uint64_t* a) {
       buf[25] |= 1;
       return Sys::ok();
     case 11: {
-      /* COPY_STATISTICS：路径监视器会反复调用；未实现时返回 ENOTSUP 会让它死循环、
-         上层应用因此拿不到稳定的网络路径。这里返回全 0 的统计（合法且无副作用）。 */
+      // COPY_STATISTICS：路径监视器反复调用；返回 ENOTSUP 会让它死循环、
+      // 上层应用因此拿不到稳定的网络路径。返回全 0 统计既合法也无副作用。
       if (size < 72) return Sys::fail(d::EINVAL_);
       memset(buf, 0, size);
-      logf("IDROID_DIAG necp_action[pid %d]: COPY_STATISTICS op=11 -> %zu zeroed",
-           (int)getpid(), size);
       return Sys::ok(size);
     }
-    default:
-      logf("IDROID_DIAG necp_action: unsupported op=%llu", (unsigned long long)a[1]);
-      return Sys::fail(d::ENOTSUP_);
+    default: return Sys::fail(d::ENOTSUP_);
   }
 }
 }  // namespace
@@ -511,17 +464,9 @@ Sys resolve4(const uint64_t* a) {
   char query[320];
   int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", int(a[5]), name) + 1;
   char status[4];
-  int c_rc = connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server);
-  int c_err = c_rc ? errno : 0;
-  ssize_t s_rc = -1;
-  int r_rc = -1;
-  if (c_rc == 0) {
-    s_rc = send(fd, query, n, MSG_NOSIGNAL);
-    if (s_rc == (ssize_t)n) r_rc = recv(fd, status, 4, MSG_WAITALL);
-  }
-  logf("IDROID_DIAG resolve4[pid %d]: name=%.80s connect=%d(errno=%d) send=%zd recv=%d status=%.4s",
-       (int)getpid(), name, c_rc, c_err, s_rc, r_rc, r_rc == 4 ? status : "????");
-  if (c_rc == 0 && s_rc == (ssize_t)n && r_rc == 4 && !memcmp(status, "222", 4)) {
+  if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0 &&
+      send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
+      !memcmp(status, "222", 4)) {
     // Presence, flags, family, type, protocol and address length are big-endian.
     // The sockaddr itself is native. No canonical name was requested.
     uint32_t present;
@@ -535,7 +480,6 @@ Sys resolve4(const uint64_t* a) {
       *len += 4;
     }
   }
-  logf("IDROID_DIAG resolve4[pid %d]: %.80s -> %zu address(es)", (int)getpid(), name, *len / 4);
   close(fd);
   return Sys::ok();
 }
@@ -569,35 +513,9 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       if (a[7] && !vm::range_in_guest(a[7], sizeof(uint32_t))) { *out = Sys::fail(d::EFAULT_); return true; }
       Endpoints ep;
       memcpy(&ep, gp<void>(a[1]), sizeof ep);
+      if ((ep.srcif && ep.srcif != kInterfaceIndex) || a[5]) { *out = Sys::fail(d::ENOTSUP_); return true; }
       Address dst, src;
-      int e0 = dst.read(ep.dst, ep.dst_len);
-      {
-        char dh[64] = "?";
-        int dp = 0;
-        int fam = -1;
-        if (!e0) {
-          fam = dst.storage.ss_family;
-          if (fam == AF_INET) {
-            auto* sin = reinterpret_cast<sockaddr_in*>(dst.ptr());
-            inet_ntop(AF_INET, &sin->sin_addr, dh, sizeof dh);
-            dp = ntohs(sin->sin_port);
-          } else if (fam == AF_INET6) {
-            auto* sin6 = reinterpret_cast<sockaddr_in6*>(dst.ptr());
-            inet_ntop(AF_INET6, &sin6->sin6_addr, dh, sizeof dh);
-            dp = ntohs(sin6->sin6_port);
-          }
-        }
-        int type = -1;
-        socklen_t tl = sizeof type;
-        getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl);
-        logf("IDROID_DIAG connectx[pid %d]: dst=%s:%d fam=%d type=%s srcif=%u flags=%llu readerr=%d exe=%.40s",
-             (int)getpid(), dh, dp, fam,
-             type == SOCK_STREAM ? "tcp" : (type == SOCK_DGRAM ? "udp" : "?"),
-             ep.srcif, (unsigned long long)a[5], e0, g_exe_path);
-      }
-      /* 诊断版：不再因为 flags(a[5]) 直接 ENOTSUP，改为放行并继续 */
-      if (ep.srcif && ep.srcif != kInterfaceIndex) { *out = Sys::fail(d::ENOTSUP_); return true; }
-      int e = e0;
+      int e = dst.read(ep.dst, ep.dst_len);
       // WebKit retries QUIC path migration indefinitely without NECP flow
       // registrations. Let its TCP candidate win before it starts migrating.
       if (!e && dst.storage.ss_family == AF_INET &&
@@ -613,70 +531,23 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         if (!e && bind(fd, src.ptr(), src.len) < 0) e = d::err(errno);
       }
       *out = e ? Sys::fail(e) : connect_socket(fd, dst);
-      {
-        char ph[64] = "?";
-        int pp = 0;
-        sockaddr_storage ss{};
-        socklen_t sl = sizeof ss;
-        if (getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &sl) == 0) {
-          if (ss.ss_family == AF_INET) {
-            auto* sin = reinterpret_cast<sockaddr_in*>(&ss);
-            inet_ntop(AF_INET, &sin->sin_addr, ph, sizeof ph);
-            pp = ntohs(sin->sin_port);
-          } else if (ss.ss_family == AF_INET6) {
-            auto* sin6 = reinterpret_cast<sockaddr_in6*>(&ss);
-            inet_ntop(AF_INET6, &sin6->sin6_addr, ph, sizeof ph);
-            pp = ntohs(sin6->sin6_port);
-          }
-        }
-        logf("IDROID_DIAG connectx-result[pid %d]: fd=%d err=%d peer=%s:%d exe=%.40s",
-             (int)getpid(), fd, out->err, ph, pp, g_exe_path);
-      }
       if (!out->err || out->err == d::EINPROGRESS_) {
         if (a[6]) *gp<size_t>(a[6]) = 0;
         if (a[7]) *gp<uint32_t>(a[7]) = 1;
       }
-      /* Darwin 的 connectx(2) 不会向调用者返回 EINPROGRESS：非阻塞连接的"进行中"
-         状态由 EVFILT_WRITE 汇报。这里把 EINPROGRESS 归一化为成功，
-         否则 Network.framework 会把每次还在握手的连接当成硬失败并重试。 */
-      if (out->err == d::EINPROGRESS_) {
-        logf("IDROID_DIAG connectx[pid %d]: fd=%d EINPROGRESS -> ok (darwin semantics)",
-             (int)getpid(), fd);
-        *out = Sys::ok();
-      }
+      // Darwin 的 connectx(2) 不向调用者返回 EINPROGRESS：非阻塞连接的"进行中"
+      // 由 EVFILT_WRITE 汇报。这里归一化为成功，否则 Network.framework 会把
+      // 每次仍在握手的连接当成硬失败并反复重试（表现为"未接入互联网"）。
+      if (out->err == d::EINPROGRESS_) *out = Sys::ok();
       return true;
     }
     case B_bind: case B_connect: case B_connect_nocancel: {
       Address addr;
       int e = addr.read(a[1], a[2]);
-      char diag_host[64] = "?";
-      int diag_port = 0;
-      int diag_family = -1;
-      if (!e) {
-        diag_family = addr.storage.ss_family;
-        if (addr.storage.ss_family == AF_INET) {
-          auto* sin = reinterpret_cast<sockaddr_in*>(addr.ptr());
-          inet_ntop(AF_INET, &sin->sin_addr, diag_host, sizeof diag_host);
-          diag_port = ntohs(sin->sin_port);
-        } else if (addr.storage.ss_family == AF_INET6) {
-          auto* sin6 = reinterpret_cast<sockaddr_in6*>(addr.ptr());
-          inet_ntop(AF_INET6, &sin6->sin6_addr, diag_host, sizeof diag_host);
-          diag_port = ntohs(sin6->sin6_port);
-        }
-      }
       if (e == d::EAFNOSUPPORT_ && n != B_bind && gp<uint8_t>(a[1])[1] == 32)
         *out = Sys::ok();  // PF_SYSTEM control socket
       else if (e) *out = Sys::fail(e);
       else *out = n == B_bind ? host(bind(fd, addr.ptr(), addr.len)) : connect_socket(fd, addr);
-      if (n != B_bind) {
-        int type = -1;
-        socklen_t tl = sizeof type;
-        getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl);
-        logf("IDROID_DIAG connect[pid %d]: %s:%d fam=%d type=%s err=%d exe=%.40s",
-             (int)getpid(), diag_host, diag_port, diag_family,
-             type == SOCK_STREAM ? "tcp" : (type == SOCK_DGRAM ? "udp" : "?"),
-             out->err, g_exe_path);
-      }
       return true;
     }
     case B_getsockname: case B_getpeername: case B_recvfrom: case B_recvfrom_nocancel: {
@@ -707,27 +578,9 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
     case B_sendto: case B_sendto_nocancel: {
       Address addr;
       int e = a[4] ? addr.read(a[4], a[5]) : 0;
-      char dh[64] = "?";
-      int dp = 0;
-      if (!e && a[4]) {
-        if (addr.storage.ss_family == AF_INET) {
-          auto* sin = reinterpret_cast<sockaddr_in*>(addr.ptr());
-          inet_ntop(AF_INET, &sin->sin_addr, dh, sizeof dh);
-          dp = ntohs(sin->sin_port);
-        } else if (addr.storage.ss_family == AF_INET6) {
-          auto* sin6 = reinterpret_cast<sockaddr_in6*>(addr.ptr());
-          inet_ntop(AF_INET6, &sin6->sin6_addr, dh, sizeof dh);
-          dp = ntohs(sin6->sin6_port);
-        }
-      }
       int sflags = MSG_NOSIGNAL | message_flags(a[3]) | (is_inert_ctl(fd) ? MSG_DONTWAIT : 0);
       *out = e ? Sys::fail(e) : host(sendto(fd, gp<void>(a[1]), a[2], sflags,
                                             a[4] ? addr.ptr() : nullptr, a[4] ? addr.len : 0));
-      if (out->err || dp == 443 || dp == 80) {
-        logf("IDROID_DIAG sendto[pid %d]: %s:%d len=%llu rc=%lld err=%d exe=%.40s",
-             (int)getpid(), dh, dp, (unsigned long long)a[2],
-             (long long)out->v0, out->err, g_exe_path);
-      }
       return true;
     }
     case B_sendmsg: case B_sendmsg_nocancel: case B_recvmsg: case B_recvmsg_nocancel:
