@@ -428,8 +428,9 @@ Sys necp_action(const uint64_t* a) {
       buf[25] |= 1;
       return Sys::ok();
     case 11: {
-      // COPY_STATISTICS：路径监视器反复调用；返回 ENOTSUP 会让它死循环、
-      // 上层应用因此拿不到稳定的网络路径。返回全 0 统计既合法也无副作用。
+      // NECP_CLIENT_ACTION_COPY_STATISTICS: the network path monitor asks for it repeatedly.
+      // Returning ENOTSUP keeps it spinning, and the apps above never see a stable path.
+      // Zeroed statistics are legal and have no side effect.
       if (size < 72) return Sys::fail(d::EINVAL_);
       memset(buf, 0, size);
       return Sys::ok(size);
@@ -535,9 +536,10 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         if (a[6]) *gp<size_t>(a[6]) = 0;
         if (a[7]) *gp<uint32_t>(a[7]) = 1;
       }
-      // Darwin 的 connectx(2) 不向调用者返回 EINPROGRESS：非阻塞连接的"进行中"
-      // 由 EVFILT_WRITE 汇报。这里归一化为成功，否则 Network.framework 会把
-      // 每次仍在握手的连接当成硬失败并反复重试（表现为"未接入互联网"）。
+      // Darwin's connectx(2) never reports EINPROGRESS to its caller: an in-progress
+      // non-blocking connect is reported through EVFILT_WRITE. Returning EINPROGRESS
+      // makes Network.framework treat every handshaking connection as a hard failure
+      // and retry it until the app gives up ("not connected to the Internet").
       if (out->err == d::EINPROGRESS_) *out = Sys::ok();
       return true;
     }

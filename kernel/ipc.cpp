@@ -677,18 +677,6 @@ void destroy_msg(Msg* m) {
   shm::free(m);
 }
 
-
-// 只在消息体里出现 com.apple.* 服务名时才转储字符串，便于定位"查不到的服务"，
-// 同时避免 kTrap 全开带来的巨大噪音。
-static bool body_mentions_apple(const uint8_t* b, uint32_t n) {
-  static const char kNeedle[] = "com.apple.";
-  const uint32_t k = sizeof kNeedle - 1;
-  if (!b || n < k) return false;
-  for (uint32_t i = 0; i + k <= n; ++i)
-    if (!memcmp(b + i, kNeedle, k)) return true;
-  return false;
-}
-
 void enqueue(uint32_t id, Msg* m) {
   Port& p = g->ports[id];
   if (!p.alive) {
@@ -697,7 +685,7 @@ void enqueue(uint32_t id, Msg* m) {
   }
   ILOG(kTrap, "  enqueue id %u -> port %u (recv task %d, hook task %d, in %u sets, queued %u)", m->id, id,
        p.recv_task, p.hook_task, p.nsets, p.count);
-  if ((log_on(Log::kTrap) || body_mentions_apple(m->body, m->body_len)) && m->body && m->body_len) {
+  if (log_on(Log::kTrap) && m->body && m->body_len) {
     // Readable strings in the message (XPC keys and values, service names).
     char out[4200];
     int n = 0;

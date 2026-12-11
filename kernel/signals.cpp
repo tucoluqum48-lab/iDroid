@@ -474,33 +474,8 @@ bool probe_hit(ucontext_t* uc) {
   return false;
 }
 
-
-// 崩溃定位：把地址映射成"哪个库 + 偏移"，便于离线符号化。
-static void log_address_image(const char* what, uint64_t addr) {
-  if (!addr) return;
-  FILE* f = fopen("/proc/self/maps", "re");
-  if (!f) return;
-  char line[512];
-  while (fgets(line, sizeof line, f)) {
-    unsigned long lo = 0, hi = 0;
-    char perms[8] = {0};
-    char path[384] = {0};
-    int n = sscanf(line, "%lx-%lx %7s %*s %*s %*s %383[^\n]", &lo, &hi, perms, path);
-    if (n < 3) continue;
-    if (addr < lo || addr >= hi) continue;
-    const char* base = path;
-    while (*base == ' ') ++base;
-    logf("ikernel:   %s %#llx in %s +%#llx", what, (unsigned long long)addr,
-         *base ? base : "[anon]", (unsigned long long)(addr - lo));
-    break;
-  }
-  fclose(f);
-}
-
 void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
   auto& m = uc->uc_mcontext;
-  logf("ikernel: CRASH_ENTER sig=%d why=%s pid=%d exe=%s", sig, why ? why : "?", proc::self_pid(),
-       g_exe_path);
   if (sig == SIGTRAP || sig == SIGSEGV) kevent::dump_recent();
   logf("ikernel: guest %s (%s pid %d): signal %d code %d pc %#llx lr %#llx sp %#llx fault %#llx", why,
        g_exe_path, proc::self_pid(), sig, si->si_code, (unsigned long long)m.pc, (unsigned long long)m.regs[30],
@@ -510,9 +485,6 @@ void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
          (unsigned long long)m.regs[i], i + 1, (unsigned long long)m.regs[i + 1], i + 2,
          (unsigned long long)(i + 2 < 31 ? m.regs[i + 2] : 0), i + 3,
          (unsigned long long)(i + 3 < 31 ? m.regs[i + 3] : 0));
-  log_address_image("pc", m.pc);
-  log_address_image("lr", m.regs[30]);
-  log_address_image("sp", m.sp);
   log_guest_frames(m.regs[29]);
   log_crash_messages();
 }
