@@ -901,6 +901,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         logf("  write fd %d: %s", static_cast<int>(a[0]), t);
       }
       long r = write(static_cast<int>(a[0]), gp<void>(a[1]), a[2]);
+        (void)is_sock;
+      }
       if (r < 0 && errno == EBADF && (a[0] == 1 || a[0] == 2)) {
         // stdout/stderr closed by the guest's setup: keep the text in the kernel log.
         logf("[pid %d fd %d] %.*s", proc::self_pid(), static_cast<int>(a[0]),
@@ -1494,8 +1496,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (n == B_terminate_with_payload && static_cast<int32_t>(a[0]) != proc::self_pid()) {
         // terminate_with_payload(pid, namespace, code, payload, size, reason_string, flags):
         // another process (RunningBoard ending an app or extension): SIGKILL with a reason.
-        ILOG(kMissing, "terminate_with_payload: pid %d ends pid %d: %s", proc::self_pid(),
-             static_cast<int32_t>(a[0]), str ? gstr(str) : "");
+        logf("ikernel: terminate_with_payload: pid %d ends pid %d: %s", proc::self_pid(),
+             static_cast<int32_t>(a[0]), str ? gstr(str) : "(no reason)");
         const uint64_t k[3] = {a[0], 9, 0};
         return proc::kill(c, k);
       }
