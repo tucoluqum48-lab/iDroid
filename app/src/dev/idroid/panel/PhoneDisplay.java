@@ -14,7 +14,7 @@ final class PhoneDisplay {
         scale = quality == 2 ? 2 : 3;
         width = points * scale;
         // Round in points first so both backing scales have the same layout and even pixels.
-        height = 2 * Math.round(points * 422f / 390f) * scale;
+        height = 2 * Math.round(points * 424.667f / 390f) * scale;
     }
 
     String spec() { return mode() + "@" + scale; }
