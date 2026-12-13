@@ -1,0 +1,90 @@
+name: Build APK (aspect patched)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: aspect-v06
+          submodules: false
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK components
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "SDK=$SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" >/dev/null
+          ls "$SDK/platforms" "$SDK/build-tools"
+
+      - name: Download official APK (vendor libs + assets)
+        run: |
+          set -e
+          curl -fL -o official.apk https://github.com/tiann/iDroid/releases/download/v0.6/iDroid-v0.6.apk
+          ls -l official.apk
+          mkdir -p vendor
+          cd vendor
+          unzip -q ../official.apk -x 'classes*.dex' 'META-INF/*'
+          echo "--- vendor 内容 ---"
+          ls -1
+          du -sh lib assets 2>/dev/null || true
+
+      - name: Compile resources and dex
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
+          JAR="$SDK/platforms/android-36/android.jar"
+          echo "BT=$BT"
+          rm -rf out && mkdir -p out/classes out/dex out/gen
+          "$BT/aapt2" compile --dir app/res -o out/res.zip
+          "$BT/aapt2" link --debug-mode -o out/base.apk -I "$JAR" \
+            --manifest app/AndroidManifest.xml --java out/gen \
+            --version-code 600 --version-name 0.6-aspect out/res.zip
+          javac --release 8 -Xlint:-options -cp "$JAR" -d out/classes \
+            $(find app/src out/gen -name '*.java')
+          "$BT/d8" --lib "$JAR" --min-api 26 --output out/dex $(find out/classes -name '*.class')
+          (cd out/dex && zip -q -j ../base.apk classes.dex)
+          echo "--- base.apk 内容 ---"
+          unzip -l out/base.apk | head -10
+
+      - name: Pack vendor libs and assets
+        run: |
+          set -e
+          cd out
+          if [ -d ../vendor/lib ]; then zip -q -r base.apk lib; fi
+          if [ -d ../vendor/assets ]; then zip -q -r base.apk assets; fi
+          unzip -l base.apk | grep -E 'lib/arm64|assets/(gpu|audio|daemons)' | head -12 || true
+          ls -l base.apk
+
+      - name: Align and sign
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
+          cd out
+          "$BT/zipalign" -f 4 base.apk aligned.apk
+          keytool -genkeypair -keystore ks.jks -storepass android -keypass android \
+            -alias idroid -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=iDroid aspect" >/dev/null 2>&1
+          "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android --key-pass pass:android \
+            --out idroid-aspect.apk aligned.apk
+          "$BT/apksigner" verify --print-certs idroid-aspect.apk | head -6
+          ls -l idroid-aspect.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: idroid-aspect
+          path: out/idroid-aspect.apk
