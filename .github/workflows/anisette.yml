@@ -5,7 +5,10 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -35,5 +38,5 @@ jobs:
           ls -l out
       - uses: actions/upload-artifact@v7
         with:
-          name: anisette-linux
+          name: anisette-linux-${{ matrix.os }}
           path: out/
