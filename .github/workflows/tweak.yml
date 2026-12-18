@@ -1,0 +1,39 @@
+name: Tweak (akd anisette)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+          clang --version | head -1
+      - name: theos SDK
+        run: |
+          mkdir -p work/sdk && cd work/sdk
+          curl -fsSL -o sdk.tar.xz https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz
+          tar -xf sdk.tar.xz
+          ls -d */
+      - name: Build tweak
+        run: |
+          SDK=$PWD/work/sdk/iPhoneOS16.5.sdk
+          mkdir -p out
+          clang++ -target arm64e-apple-ios15.0 -isysroot "$SDK" -dynamiclib -fobjc-arc \
+            -fuse-ld=lld -framework Foundation \
+            -o out/anisette_akd.dylib tweak/anisette_akd.mm
+          ls -l out
+          file out/anisette_akd.dylib || true
+      - name: Pack
+        run: |
+          cp tweak/anisette_akd.plist out/
+          ls -l out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tweak-anisette-akd
+          path: out/
