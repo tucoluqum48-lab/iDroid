@@ -36,6 +36,15 @@ jobs:
           cp work/anisette_server out/
           cp work/aa-build/libapple_auth*.so* out/ 2>/dev/null || true
           ls -l out
+      - name: Smoke test
+        run: |
+          mkdir -p /tmp/ani-state
+          ./work/anisette_server /tmp/ani-state 6971 > /tmp/ani.log 2>&1 &
+          sleep 10
+          echo "--- log ---"; head -c 600 /tmp/ani.log; echo
+          echo "--- health ---"; curl -sS -m 5 http://127.0.0.1:6971/health || true; echo
+          echo "--- json ---"; curl -sS -m 30 http://127.0.0.1:6971/ | head -c 600; echo
+          kill %1 2>/dev/null || true
       - uses: actions/upload-artifact@v7
         with:
           name: anisette-linux-${{ matrix.os }}
