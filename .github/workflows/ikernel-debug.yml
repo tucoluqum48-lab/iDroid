@@ -1,0 +1,28 @@
+name: ikernel (debug log)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v7
+      - name: NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$NDK" ] || yes | "$SDKMANAGER" "ndk;$NDK_VERSION" >/dev/null
+          test -d "$NDK"
+          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
+      - name: Build ikernel
+        run: scripts/build.sh
+      - name: Show
+        run: ls -l build/android/ && file build/android/ikernel
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libikernel-debug
+          path: build/android/ikernel

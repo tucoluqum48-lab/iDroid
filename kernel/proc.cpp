@@ -948,6 +948,9 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
     const uint8_t daemon = tweaks_opt_in && self().pid != 1 ? tweak_daemon(path_buf) : 0;
     const bool daemon_target =
         daemon && g->tweak_daemons[daemon - 1].crashes.load(std::memory_order_acquire) < kTweakDaemonCrashes;
+    logf("ikernel: tweak check %s: opt=%d smenv=%d sm=%d tgt=%d daemon=%u dtgt=%d", path_buf,
+         tweaks_opt_in ? 1 : 0, safe_mode_env ? 1 : 0, safe_mode_active ? 1 : 0,
+         is_tweak_target(path_buf) ? 1 : 0, static_cast<unsigned>(daemon), daemon_target ? 1 : 0);
     if (tweaks_opt_in && !safe_mode_env && !safe_mode_active && (is_tweak_target(path_buf) || daemon_target) &&
         !host_exists("/var/mobile/.eksafemode") &&
         !host_exists("/var/jb/var/mobile/.eksafemode") &&
@@ -957,6 +960,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
         injector = "/var/jb/usr/lib/TweakInject.dylib";
       else if (host_exists("/var/jb/usr/lib/ellekit/libinjector.dylib"))
         injector = "/var/jb/usr/lib/ellekit/libinjector.dylib";
+      logf("ikernel: tweak injector for %s = %s", path_buf, injector ? injector : "(none)");
       if (injector && (dir_has_dylib("/var/jb/usr/lib/TweakInject") ||
                        dir_has_dylib("/var/jb/Library/MobileSubstrate/DynamicLibraries"))) {
         bool injected = false;
@@ -992,6 +996,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
           // Its crashes count for the name it was found under, which a link's target does not have.
           if (daemon_target) self().tweak_daemon = daemon;
         }
+        logf("ikernel: tweak injected=%d for %s", injected ? 1 : 0, path_buf);
       }
     }
   }
