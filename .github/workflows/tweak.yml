@@ -25,7 +25,7 @@ jobs:
           SDK=$PWD/work/sdk/iPhoneOS16.5.sdk
           mkdir -p out
           clang++ -target arm64e-apple-ios15.0 -isysroot "$SDK" -dynamiclib -fobjc-arc \
-            -fuse-ld=lld -framework Foundation \
+            -fuse-ld=lld -framework Foundation -Wl,-adhoc_codesign \
             -o out/anisette_akd.dylib tweak/anisette_akd.mm
           ls -l out
           file out/anisette_akd.dylib || true
