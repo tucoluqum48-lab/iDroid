@@ -35,6 +35,15 @@ jobs:
           mkdir -p out
           cp work/anisette_server out/
           cp work/aa-build/libapple_auth*.so* out/ 2>/dev/null || true
+          # 把运行时依赖（libplist / mbedcrypto / curl 等）也带上，便于在别的机器上跑
+          for b in out/anisette_server out/libapple_auth_client.so.0 out/libapple_auth.so.0; do
+            ld 2>/dev/null; ldd "$b" 2>/dev/null | awk '{print $3}' | grep '^/' || true
+          done | sort -u | while read so; do
+            case "$so" in
+              */libc.so*|*/libm.so*|*/libstdc++*|*/libgcc_s*|*/ld-linux*) ;;
+              *) cp -n "$so" out/ 2>/dev/null || true ;;
+            esac
+          done
           ls -l out
       - name: Smoke test
         run: |
