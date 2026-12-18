@@ -123,6 +123,12 @@ int main(int argc, char** argv) {
         }
         std::string resp = "HTTP/1.0 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " +
                            std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        {
+            static unsigned long hits = 0;
+            hits++;
+            fprintf(stderr, "hit %lu path=%s bytes=%zu\n", hits, path.c_str(), body.size());
+            fflush(stderr);
+        }
         send_all(c, resp);
         ::close(c);
     }
