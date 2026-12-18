@@ -23,7 +23,7 @@ jobs:
           ls work/aa-build/*.so* work/aa-build/*.a 2>/dev/null | head -20
       - name: Build anisette server
         run: |
-          g++ -std=c++20 -O2 -I work/apple-auth/include tools/anisette/anisette_server.cpp \
+          g++ -std=c++20 -O2 -I work/apple-auth/include -I work/aa-build/include tools/anisette/anisette_server.cpp \
             -L work/aa-build -lapple_auth_client -lapple_auth -lpthread \
             -Wl,-rpath,'$ORIGIN' -o work/anisette_server
           ldd work/anisette_server | head -20
