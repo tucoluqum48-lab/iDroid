@@ -89,9 +89,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Xcode
         run: |
-          DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
+          echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+          xcrun --sdk iphoneos --show-sdk-version
 
       # The Metal bundles are built from reims-vgpu's guest sources and gpu/bundle alone: kept by
       # themselves as well, so that a change to guest/ does not build them again.
