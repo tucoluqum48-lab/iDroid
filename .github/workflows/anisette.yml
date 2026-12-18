@@ -1,0 +1,39 @@
+name: Anisette (Linux build)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build libmbedtls-dev libcurl4-gnutls-dev libplist-dev nlohmann-json3-dev libzip-dev zlib1g-dev pkg-config
+      - name: apple-auth source
+        run: git clone --depth 1 --branch v0.1.5 https://github.com/apple-auth/apple-auth.git work/apple-auth
+      - name: Build apple-auth
+        run: |
+          cmake -S work/apple-auth -B work/aa-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON -DAPPLE_AUTH_WITH_DOWNLOADS=OFF -DAPPLE_AUTH_BUILD_EXAMPLES=OFF
+          cmake --build work/aa-build --parallel 4
+          ls work/aa-build/*.so* work/aa-build/*.a 2>/dev/null | head -20
+      - name: Build anisette server
+        run: |
+          g++ -std=c++20 -O2 -I work/apple-auth/include tools/anisette/anisette_server.cpp \
+            -L work/aa-build -lapple_auth_client -lapple_auth -lpthread \
+            -Wl,-rpath,'$ORIGIN' -o work/anisette_server
+          ldd work/anisette_server | head -20
+      - name: Pack
+        run: |
+          mkdir -p out
+          cp work/anisette_server out/
+          cp work/aa-build/libapple_auth*.so* out/ 2>/dev/null || true
+          ls -l out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: anisette-linux
+          path: out/
