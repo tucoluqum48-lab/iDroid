@@ -39,7 +39,7 @@ jobs:
       - name: Smoke test
         run: |
           mkdir -p /tmp/ani-state
-          ./work/anisette_server /tmp/ani-state 6971 > /tmp/ani.log 2>&1 &
+          LD_LIBRARY_PATH=out ./work/anisette_server /tmp/ani-state 6971 > /tmp/ani.log 2>&1 &
           sleep 10
           echo "--- log ---"; head -c 600 /tmp/ani.log; echo
           echo "--- health ---"; curl -sS -m 5 http://127.0.0.1:6971/health || true; echo
