@@ -151,7 +151,7 @@ static void hook_method(Class cls, const char *selname, IMP repl, IMP *orig) {
 }
 
 __attribute__((constructor)) static void anisette_akd_init(void) {
-    akd_log("ctor: enter");
+    akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (!cls) { akd_log("no AKAnisetteProvisioningService"); return; }
