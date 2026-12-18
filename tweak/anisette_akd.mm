@@ -8,6 +8,18 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <stdarg.h>
+
+static void akd_log(const char *fmt, ...) {
+    FILE *f = fopen("/private/var/tmp/anisette_akd.log", "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -70,18 +82,19 @@ static char *json_get(const char *json, const char *key) {
 static id anisette_from_local(void) {
     size_t len = 0;
     char *json = http_get("/", &len);
-    if (!json) return nil;
+    if (!json) { akd_log("http_get failed"); return nil; }
+    akd_log("http_get ok %zu bytes", len);
     char *md = json_get(json, "X-Apple-I-MD");
     char *mdm = json_get(json, "X-Apple-I-MD-M");
     char *rinfo = json_get(json, "X-Apple-I-MD-RINFO");
     free(json);
-    if (!md || !mdm) { free(md); free(mdm); free(rinfo); return nil; }
+    if (!md || !mdm) { akd_log("json missing md/mdm"); free(md); free(mdm); free(rinfo); return nil; }
 
     Class cls = objc_getClass("AKAnisetteData");
-    if (!cls) { free(md); free(mdm); free(rinfo); return nil; }
+    if (!cls) { akd_log("no AKAnisetteData class"); free(md); free(mdm); free(rinfo); return nil; }
     id obj = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc"));
     obj = ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName("init"));
-    if (!obj) { free(md); free(mdm); free(rinfo); return nil; }
+    if (!obj) { akd_log("AKAnisetteData init failed"); free(md); free(mdm); free(rinfo); return nil; }
 
     NSString *n_md = [NSString stringWithUTF8String:md];
     NSString *n_mdm = [NSString stringWithUTF8String:mdm];
@@ -90,12 +103,14 @@ static id anisette_from_local(void) {
     ((void (*)(id, SEL, id))objc_msgSend)(obj, sel_registerName("setOneTimePassword:"), n_md);
     ((void (*)(id, SEL, unsigned long long))objc_msgSend)(obj, sel_registerName("setRoutingInfo:"), rv);
 
+    akd_log("built AKAnisetteData rinfo=%llu", (unsigned long long)rv);
     free(md); free(mdm); free(rinfo);
     return obj;
 }
 
 static void (*orig_svc_fetch)(id, SEL, id, BOOL, void (^)(id, NSError *));
 static void hook_svc_fetch(id self, SEL _cmd, id ctx, BOOL prov, void (^completion)(id, NSError *)) {
+    akd_log("hook_svc_fetch called completion=%p", completion);
     if (completion) {
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
             id data = anisette_from_local();
@@ -110,6 +125,7 @@ static void hook_svc_fetch(id self, SEL _cmd, id ctx, BOOL prov, void (^completi
 
 static void (*orig_svc_prov)(id, SEL, id, void (^)(BOOL, NSError *));
 static void hook_svc_prov(id self, SEL _cmd, id ctx, void (^completion)(BOOL, NSError *)) {
+    akd_log("hook_svc_prov called completion=%p", completion);
     if (completion) {
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
             id data = anisette_from_local();
@@ -128,18 +144,20 @@ static void hook_method(Class cls, const char *selname, IMP repl, IMP *orig) {
     if (m) {
         IMP prev = method_setImplementation(m, repl);
         if (orig && !*orig) *orig = prev;
-        fprintf(stderr, "anisette_akd: hooked %s\n", selname);
+        akd_log("hooked %s", selname);
     } else {
-        fprintf(stderr, "anisette_akd: MISS %s\n", selname);
+        akd_log("MISS %s", selname);
     }
 }
 
 __attribute__((constructor)) static void anisette_akd_init(void) {
+    akd_log("ctor: enter");
     Class cls = objc_getClass("AKAnisetteProvisioningService");
-    if (!cls) { fprintf(stderr, "anisette_akd: no AKAnisetteProvisioningService\n"); return; }
+    akd_log("cls AKAnisetteProvisioningService=%p", cls);
+    if (!cls) { akd_log("no AKAnisetteProvisioningService"); return; }
     hook_method(cls, "fetchAnisetteDataForContext:provisionIfNecessary:withCompletion:",
                 (IMP)hook_svc_fetch, (IMP *)&orig_svc_fetch);
     hook_method(cls, "provisionAnisetteForContext:withCompletion:",
                 (IMP)hook_svc_prov, (IMP *)&orig_svc_prov);
-    fprintf(stderr, "anisette_akd: ready\n");
+    akd_log("ready");
 }
