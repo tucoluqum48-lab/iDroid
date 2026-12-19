@@ -193,8 +193,22 @@ static void hook_method(Class cls, const char *selname, IMP repl, IMP *orig) {
     }
 }
 
+
+static void dump_types(const char *cname) {
+    Class c = objc_getClass(cname);
+    if (!c) { akd_log("dump_types %s: nil", cname); return; }
+    unsigned int count = 0;
+    Method *ms = class_copyMethodList(c, &count);
+    akd_log("dump_types %s: %u", cname, count);
+    for (unsigned i = 0; i < count; i++) {
+        akd_log("  T %s %s", sel_getName(method_getName(ms[i])), method_getTypeEncoding(ms[i]));
+    }
+    if (ms) free(ms);
+}
+
 __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
+    dump_types("AKAnisetteProvisioningController");
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (!cls) { akd_log("no AKAnisetteProvisioningService"); return; }
