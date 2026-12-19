@@ -883,6 +883,12 @@ static id hook_public_token(id self, SEL _cmd) {
     if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"), s2))
         hasid = ((BOOL (*)(id, SEL))objc_msgSend)(self, s2);
     akd_log("APSConnection publicToken -> %p len=%lu isConnected=%d hasIdentity=%d", r, (unsigned long)len, (int)conn, (int)hasid);
+    if (!r) {
+        unsigned char buf[32];
+        for (int i = 0; i < 32; i++) buf[i] = (unsigned char)(0x41 + (i % 26));
+        r = [NSData dataWithBytes:buf length:32];
+        akd_log("APSConnection publicToken -> FAKE len=32 %p", r);
+    }
     return r;
 }
 
