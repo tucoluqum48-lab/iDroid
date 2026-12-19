@@ -259,15 +259,18 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
-    if (!cls) { akd_log("no AKAnisetteProvisioningService"); return; }
-    hook_method(cls, "fetchAnisetteDataForContext:provisionIfNecessary:withCompletion:",
-                (IMP)hook_svc_fetch, (IMP *)&orig_svc_fetch);
-    hook_method(cls, "provisionAnisetteForContext:withCompletion:",
-                (IMP)hook_svc_prov, (IMP *)&orig_svc_prov);
-    hook_method(cls, "fetchAnisetteDataAndProvisionIfNecessary:device:completion:",
-                (IMP)hook_svc_fetch_dev, (IMP *)&orig_svc_fetch_dev);
-    hook_method(cls, "provisionAnisetteForDevice:completion:",
-                (IMP)hook_svc_prov_dev, (IMP *)&orig_svc_prov_dev);
+    if (cls) {
+        hook_method(cls, "fetchAnisetteDataForContext:provisionIfNecessary:withCompletion:",
+                    (IMP)hook_svc_fetch, (IMP *)&orig_svc_fetch);
+        hook_method(cls, "provisionAnisetteForContext:withCompletion:",
+                    (IMP)hook_svc_prov, (IMP *)&orig_svc_prov);
+        hook_method(cls, "fetchAnisetteDataAndProvisionIfNecessary:device:completion:",
+                    (IMP)hook_svc_fetch_dev, (IMP *)&orig_svc_fetch_dev);
+        hook_method(cls, "provisionAnisetteForDevice:completion:",
+                    (IMP)hook_svc_prov_dev, (IMP *)&orig_svc_prov_dev);
+    } else {
+        akd_log("no AKAnisetteProvisioningService");
+    }
     Class ctl = objc_getClass("AKAnisetteProvisioningController");
     if (ctl) {
         akd_log("controller class found, hooking");
@@ -275,6 +278,8 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
         hook_method(ctl, "anisetteDataWithCompletion:", (IMP)hook_apc_data_comp, (IMP *)&orig_apc_data_comp);
         hook_method(ctl, "fetchAnisetteDataAndProvisionIfNecessary:error:", (IMP)hook_apc_fetch_err, (IMP *)&orig_apc_fetch_err);
         hook_method(ctl, "fetchAnisetteDataAndProvisionIfNecessary:withCompletion:", (IMP)hook_apc_fetch_comp, (IMP *)&orig_apc_fetch_comp);
+    } else {
+        akd_log("no AKAnisetteProvisioningController");
     }
     akd_log("ready");
 }
