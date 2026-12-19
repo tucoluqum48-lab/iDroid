@@ -654,6 +654,61 @@ static void list_anisette_classes(void) {
 
 
 
+
+static id gsa_align_request(id req, NSData *bd) {
+    if (!req) return nil;
+    NSString *us = [(NSURLRequest *)req URL].absoluteString;
+    const char *us_c = us ? [us UTF8String] : NULL;
+    if (!us_c || !strstr(us_c, "gsa.apple.com")) return nil;
+    size_t jlen = 0;
+    char *json = http_get("/", &jlen);
+    if (!json) return nil;
+    char *ci_c = json_get(json, "X-MMe-Client-Info");
+    char *did_c = json_get(json, "X-Mme-Device-Id");
+    char *md_c = json_get(json, "X-Apple-I-MD");
+    char *mdm_c = json_get(json, "X-Apple-I-MD-M");
+    char *lu_c = json_get(json, "X-Apple-I-MD-LU");
+    char *ri_c = json_get(json, "X-Apple-I-MD-RINFO");
+    if (!ci_c || !did_c) { free(ci_c); free(did_c); free(md_c); free(mdm_c); free(lu_c); free(ri_c); free(json); return nil; }
+    NSMutableURLRequest *mr = [(NSURLRequest *)req mutableCopy];
+    [mr setValue:[NSString stringWithUTF8String:ci_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-MMe-Client-Info"]];
+    [mr setValue:[NSString stringWithUTF8String:did_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-Mme-Device-Id"]];
+    if (md_c) [mr setValue:[NSString stringWithUTF8String:md_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-Apple-I-MD"]];
+    if (mdm_c) [mr setValue:[NSString stringWithUTF8String:mdm_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-Apple-I-MD-M"]];
+    if (lu_c) [mr setValue:[NSString stringWithUTF8String:lu_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-Apple-I-MD-LU"]];
+    if (ri_c) [mr setValue:[NSString stringWithUTF8String:ri_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-Apple-I-MD-RINFO"]];
+    if (bd) {
+        NSError *err = nil;
+        id pl = [NSPropertyListSerialization propertyListWithData:bd options:NSPropertyListMutableContainersAndLeaves format:NULL error:&err];
+        if (pl && [pl isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *root = (NSMutableDictionary *)pl;
+            NSString *kreq = [NSString stringWithUTF8String:"Request"];
+            NSMutableDictionary *rqm = [root objectForKey:kreq];
+            if (rqm && [rqm isKindOfClass:[NSDictionary class]]) {
+                NSString *kcpd = [NSString stringWithUTF8String:"cpd"];
+                NSMutableDictionary *mc = [rqm objectForKey:kcpd];
+                if (mc && [mc isKindOfClass:[NSDictionary class]]) {
+                    NSMutableDictionary *mc2 = [mc mutableCopy];
+                    NSString *kci = [NSString stringWithUTF8String:"X-MMe-Client-Info"];
+                    NSString *kdid = [NSString stringWithUTF8String:"X-Mme-Device-Id"];
+                    set_ci(mc2, kci, [NSString stringWithUTF8String:ci_c]);
+                    set_ci(mc2, kdid, [NSString stringWithUTF8String:did_c]);
+                    if (md_c) set_ci(mc2, [NSString stringWithUTF8String:"X-Apple-I-MD"], [NSString stringWithUTF8String:md_c]);
+                    if (mdm_c) set_ci(mc2, [NSString stringWithUTF8String:"X-Apple-I-MD-M"], [NSString stringWithUTF8String:mdm_c]);
+                    if (lu_c) set_ci(mc2, [NSString stringWithUTF8String:"X-Apple-I-MD-LU"], [NSString stringWithUTF8String:lu_c]);
+                    if (ri_c) set_ci(mc2, [NSString stringWithUTF8String:"X-Apple-I-MD-RINFO"], [NSNumber numberWithUnsignedLongLong:strtoull(ri_c, NULL, 10)]);
+                    [rqm setObject:mc2 forKey:kcpd];
+                    NSData *nd = [NSPropertyListSerialization dataWithPropertyList:root format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+                    if (nd) [mr setHTTPBody:nd];
+                }
+            }
+        }
+    }
+    free(ci_c); free(did_c); free(md_c); free(mdm_c); free(lu_c); free(ri_c); free(json);
+    akd_log("NSURLSession aligned gsa request");
+    return mr;
+}
+
 static id (*orig_nsurl_dt_req_comp)(id, SEL, id, id);
 static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
     NSString *us = nil; NSData *bd = nil;
@@ -682,6 +737,7 @@ static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
     NSString *hs = req ? [[(NSURLRequest *)req allHTTPHeaderFields] description] : nil;
     akd_log("NSURLSession req url=%s blen=%lu body=%.*s\n  hdrs=%s", us ? [us UTF8String] : "(nil)",
             (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "", hs ? [hs UTF8String] : "(nil)");
+    { id al = gsa_align_request(sendReq, bd); if (al) sendReq = al; }
     id wrapped = completion;
     if (completion) {
         void (^cb)(id, id, id) = (void (^)(id, id, id))completion;
@@ -738,6 +794,7 @@ static id hook_nsurl_dt_req(id self, SEL _cmd, id req) {
     NSString *hs = req ? [[(NSURLRequest *)req allHTTPHeaderFields] description] : nil;
     akd_log("NSURLSession req(2) url=%s blen=%lu body=%.*s\n  hdrs=%s", us ? [us UTF8String] : "(nil)",
             (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "", hs ? [hs UTF8String] : "(nil)");
+    { id al = gsa_align_request(sendReq, bd); if (al) sendReq = al; }
     if (orig_nsurl_dt_req) return orig_nsurl_dt_req(self, _cmd, sendReq);
     return nil;
 }
