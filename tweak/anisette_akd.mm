@@ -918,8 +918,8 @@ static void hook_hasreason(id self, SEL _cmd, id uc, BOOL reason) {
 static BOOL (*orig_canconnect)(id, SEL);
 static BOOL hook_canconnect(id self, SEL _cmd) {
     BOOL r = orig_canconnect ? orig_canconnect(self, _cmd) : NO;
-    akd_log("APSCourier courierConnectionManagerClientsCanConnectRightNow -> %d", (int)r);
-    return r;
+    akd_log("APSCourier courierConnectionManagerClientsCanConnectRightNow orig=%d -> force YES", (int)r);
+    return YES;
 }
 static BOOL (*orig_isidle)(id, SEL);
 static BOOL hook_isidle(id self, SEL _cmd) {
