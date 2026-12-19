@@ -384,10 +384,12 @@ static void hook_auth_ctx(id self, SEL _cmd, id ctx, id completion) {
     if (completion && orig_auth_ctx) {
         void (^cb)(id, NSError *) = (void (^)(id, NSError *))completion;
         void (^wrapped)(id, NSError *) = ^(id result, NSError *err) {
-            akd_log("auth completion result=%p err=%p domain=%s code=%ld desc=%s", result, err,
+            NSString *ui = err ? [err.userInfo description] : nil;
+            akd_log("auth completion result=%p err=%p domain=%s code=%ld desc=%s userInfo=%s", result, err,
                     err && err.domain ? [err.domain UTF8String] : "(nil)",
                     err ? (long)err.code : 0,
-                    err && err.localizedDescription ? [err.localizedDescription UTF8String] : "(nil)");
+                    err && err.localizedDescription ? [err.localizedDescription UTF8String] : "(nil)",
+                    ui ? [ui UTF8String] : "(nil)");
             cb(result, err);
         };
         orig_auth_ctx(self, _cmd, ctx, wrapped);
