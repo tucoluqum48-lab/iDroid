@@ -196,6 +196,47 @@ static void hook_method(Class cls, const char *selname, IMP repl, IMP *orig) {
 
 
 
+
+static void (*orig_native_fetch)(id, SEL, BOOL, void (^)(id, NSError *));
+static void hook_native_fetch(id self, SEL _cmd, BOOL prov, void (^completion)(id, NSError *)) {
+    akd_log("hook_native_fetch called prov=%d completion=%p", (int)prov, completion);
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(data, nil); return; }
+            if (orig_native_fetch) orig_native_fetch(self, _cmd, prov, completion);
+            else completion(nil, nil);
+        });
+        return;
+    }
+    if (orig_native_fetch) orig_native_fetch(self, _cmd, prov, completion);
+}
+
+static void (*orig_native_prov)(id, SEL, void (^)(NSError *));
+static void hook_native_prov(id self, SEL _cmd, void (^completion)(NSError *)) {
+    akd_log("hook_native_prov called completion=%p", completion);
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(nil); return; }
+            if (orig_native_prov) orig_native_prov(self, _cmd, completion);
+            else completion(nil);
+        });
+        return;
+    }
+    if (orig_native_prov) orig_native_prov(self, _cmd, completion);
+}
+
+static void hook_anisette_service_class(const char *nm) {
+    Class ac = objc_getClass(nm);
+    if (!ac) return;
+    akd_log("hook %s", nm);
+    hook_method(ac, "fetchAnisetteDataAndProvisionIfNecessary:withCompletion:",
+                (IMP)hook_native_fetch, (IMP *)&orig_native_fetch);
+    hook_method(ac, "provisionAnisetteWithCompletion:",
+                (IMP)hook_native_prov, (IMP *)&orig_native_prov);
+}
+
 static id (*orig_svc_data_dev)(id, SEL, id, BOOL);
 static id hook_svc_data_dev(id self, SEL _cmd, id device, BOOL prov) {
     akd_log("hook_svc_data_dev called prov=%d", (int)prov);
@@ -337,6 +378,9 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     } else {
         akd_log("no AKAnisetteProvisioningService");
     }
+    hook_anisette_service_class("AKNativeAnisetteService");
+    hook_anisette_service_class("AKClientAnisetteService");
+    hook_anisette_service_class("AKPeerIDSAnisetteService");
     Class ctl = objc_getClass("AKAnisetteProvisioningController");
     if (ctl) {
         akd_log("controller class found, hooking");
