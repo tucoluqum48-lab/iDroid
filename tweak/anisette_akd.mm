@@ -264,11 +264,20 @@ static id build_baa_attestation(void) {
         akd_log("build_baa: AKAttestationData=%p", objc_getClass("AKAttestationData"));
         return nil;
     }
+    {
+        unsigned int cnt = 0;
+        Method *ms = class_copyMethodList(baa, &cnt);
+        akd_log("AKBAAAttestationData methods: %u", cnt);
+        for (unsigned i = 0; i < cnt; i++) akd_log("  %s", sel_getName(method_getName(ms[i])));
+        free(ms);
+    }
     id obj = ((id (*)(id, SEL))objc_msgSend)((id)baa, sel_registerName("alloc"));
     obj = ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName("init"));
     if (!obj) return nil;
     SEL upd = sel_registerName("updateFromAnisetteData:");
-    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(obj, sel_registerName("respondsToSelector:"), upd)) {
+    BOOL hasUpd = ((BOOL (*)(id, SEL, SEL))objc_msgSend)(obj, sel_registerName("respondsToSelector:"), upd);
+    akd_log("build_baa: updateFromAnisetteData responded=%d", (int)hasUpd);
+    if (hasUpd) {
         ((void (*)(id, SEL, id))objc_msgSend)(obj, upd, ani);
     } else {
         ((void (*)(id, SEL, id))objc_msgSend)(obj, sel_registerName("setMachineID:"), ((id (*)(id, SEL))objc_msgSend)(ani, sel_registerName("machineID")));
