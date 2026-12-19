@@ -310,6 +310,10 @@ static void list_anisette_classes(void) {
 __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
     list_anisette_classes();
+    dump_types("AKNativeAnisetteService");
+    dump_types("AKClientAnisetteService");
+    dump_types("AKPeerIDSAnisetteService");
+    dump_types("AKActiveAnisetteDSIDFetcher");
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (cls) {
