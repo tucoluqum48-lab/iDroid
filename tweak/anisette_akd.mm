@@ -844,6 +844,18 @@ static void (*orig_connfail)(id, SEL, long long, BOOL, unsigned int, id);
 static void hook_connfail(id self, SEL _cmd, long long iface, BOOL force, unsigned int reason, id err) {
     NSString *es = err ? [err description] : nil;
     akd_log("aps conn failure iface=%lld force=%d reason=%u err=%s", iface, (int)force, reason, es ? [es UTF8String] : "(nil)");
+    SEL jd = sel_registerName("JSONDebugState");
+    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"), jd)) {
+        id js = ((id (*)(id, SEL))objc_msgSend)(self, jd);
+        NSString *jss = js ? [js description] : nil;
+        akd_log("connfail JSONDebugState=%s", jss ? [jss UTF8String] : "(nil)");
+    }
+    SEL ch = sel_registerName("connectionHistory");
+    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"), ch)) {
+        id hv = ((id (*)(id, SEL))objc_msgSend)(self, ch);
+        NSString *hvs = hv ? [hv description] : nil;
+        akd_log("connfail connectionHistory=%s", hvs ? [hvs UTF8String] : "(nil)");
+    }
     if (orig_connfail) orig_connfail(self, _cmd, iface, force, reason, err);
 }
 static void (*orig_connected)(id, SEL, id, id, BOOL, BOOL, long long);
