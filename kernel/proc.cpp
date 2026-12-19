@@ -960,6 +960,12 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
         injector = "/var/jb/usr/lib/TweakInject.dylib";
       else if (host_exists("/var/jb/usr/lib/ellekit/libinjector.dylib"))
         injector = "/var/jb/usr/lib/ellekit/libinjector.dylib";
+      char injector_list[320];
+      if (injector && daemon_target) {
+        snprintf(injector_list, sizeof injector_list,
+                 "%s:/private/var/jb/usr/lib/TweakInject/anisette_akd.dylib", injector);
+        injector = injector_list;
+      }
       logf("ikernel: tweak injector for %s = %s", path_buf, injector ? injector : "(none)");
       if (injector && (dir_has_dylib("/var/jb/usr/lib/TweakInject") ||
                        dir_has_dylib("/var/jb/Library/MobileSubstrate/DynamicLibraries"))) {
