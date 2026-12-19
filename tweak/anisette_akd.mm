@@ -671,6 +671,9 @@ static id gsa_align_request(id req, NSData *bd) {
     char *ri_c = json_get(json, "X-Apple-I-MD-RINFO");
     if (!ci_c || !did_c) { free(ci_c); free(did_c); free(md_c); free(mdm_c); free(lu_c); free(ri_c); free(json); return nil; }
     NSMutableURLRequest *mr = [(NSURLRequest *)req mutableCopy];
+    if (bd) {
+        [bd writeToFile:[NSString stringWithUTF8String:"/private/var/tmp/gsa_req.bin"] atomically:YES];
+    }
     [mr setValue:[NSString stringWithUTF8String:ci_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-MMe-Client-Info"]];
     [mr setValue:[NSString stringWithUTF8String:did_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-Mme-Device-Id"]];
     if (md_c) [mr setValue:[NSString stringWithUTF8String:md_c] forHTTPHeaderField:[NSString stringWithUTF8String:"X-Apple-I-MD"]];
