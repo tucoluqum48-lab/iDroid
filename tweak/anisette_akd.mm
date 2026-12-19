@@ -675,8 +675,16 @@ static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
             const char *db = d ? (const char *)[d bytes] : NULL;
             NSInteger st = 0;
             if (resp) { st = [(NSHTTPURLResponse *)resp statusCode]; }
-            akd_log("NSURLSession resp url=%s status=%ld len=%lu body=%.*s", us2 ? [us2 UTF8String] : "(nil)",
-                    (long)st, (unsigned long)dl, (int)(dl > 800 ? 800 : dl), db ? db : "");
+            akd_log("NSURLSession resp url=%s status=%ld len=%lu", us2 ? [us2 UTF8String] : "(nil)",
+                    (long)st, (unsigned long)dl);
+            if (d && us2) {
+                NSString *needle = [NSString stringWithUTF8String:"appleid/account"];
+                if ([us2 rangeOfString:needle].location != NSNotFound || [us2 rangeOfString:[NSString stringWithUTF8String:"gsa.apple.com"]].location != NSNotFound) {
+                    NSString *path = [NSString stringWithUTF8String:"/private/var/tmp/gsa_resp.bin"];
+                    [d writeToFile:path atomically:YES];
+                    akd_log("NSURLSession saved gsa resp to %s", [path UTF8String]);
+                }
+            }
             cb(data, resp, err);
         };
         wrapped = w;
