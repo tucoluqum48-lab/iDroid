@@ -963,7 +963,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
       char injector_list[320];
       if (injector && daemon_target) {
         snprintf(injector_list, sizeof injector_list,
-                 "%s:/private/var/jb/usr/lib/TweakInject/anisette_akd.dylib", injector);
+                 "/private/var/jb/usr/lib/TweakInject/anisette_akd.dylib");
         injector = injector_list;
       }
       logf("ikernel: tweak injector for %s = %s", path_buf, injector ? injector : "(none)");
