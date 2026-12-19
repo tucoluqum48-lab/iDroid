@@ -355,6 +355,7 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     dump_types("AKClientAnisetteService");
     dump_types("AKPeerIDSAnisetteService");
     dump_types("AKActiveAnisetteDSIDFetcher");
+    if (objc_getClass("AKAppleIDAuthenticationController")) dump_types("AKAppleIDAuthenticationController");
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (cls) {
