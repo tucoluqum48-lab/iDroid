@@ -194,6 +194,55 @@ static void hook_method(Class cls, const char *selname, IMP repl, IMP *orig) {
 }
 
 
+
+static id (*orig_apc_data_err)(id, SEL, NSError **);
+static id hook_apc_data_err(id self, SEL _cmd, NSError **error) {
+    akd_log("hook_apc_data_err called");
+    id data = anisette_from_local();
+    if (data) return data;
+    if (orig_apc_data_err) return orig_apc_data_err(self, _cmd, error);
+    return nil;
+}
+
+static void (*orig_apc_data_comp)(id, SEL, void (^)(id, NSError *));
+static void hook_apc_data_comp(id self, SEL _cmd, void (^completion)(id, NSError *)) {
+    akd_log("hook_apc_data_comp called");
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(data, nil); return; }
+            if (orig_apc_data_comp) orig_apc_data_comp(self, _cmd, completion);
+            else completion(nil, nil);
+        });
+        return;
+    }
+    if (orig_apc_data_comp) orig_apc_data_comp(self, _cmd, completion);
+}
+
+static id (*orig_apc_fetch_err)(id, SEL, BOOL, NSError **);
+static id hook_apc_fetch_err(id self, SEL _cmd, BOOL prov, NSError **error) {
+    akd_log("hook_apc_fetch_err called");
+    id data = anisette_from_local();
+    if (data) return data;
+    if (orig_apc_fetch_err) return orig_apc_fetch_err(self, _cmd, prov, error);
+    return nil;
+}
+
+static void (*orig_apc_fetch_comp)(id, SEL, BOOL, void (^)(id, NSError *));
+static void hook_apc_fetch_comp(id self, SEL _cmd, BOOL prov, void (^completion)(id, NSError *)) {
+    akd_log("hook_apc_fetch_comp called");
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(data, nil); return; }
+            if (orig_apc_fetch_comp) orig_apc_fetch_comp(self, _cmd, prov, completion);
+            else completion(nil, nil);
+        });
+        return;
+    }
+    if (orig_apc_fetch_comp) orig_apc_fetch_comp(self, _cmd, prov, completion);
+}
+
 static void dump_types(const char *cname) {
     Class c = objc_getClass(cname);
     if (!c) { akd_log("dump_types %s: nil", cname); return; }
@@ -208,7 +257,6 @@ static void dump_types(const char *cname) {
 
 __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
-    dump_types("AKAnisetteProvisioningController");
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (!cls) { akd_log("no AKAnisetteProvisioningService"); return; }
@@ -220,5 +268,13 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
                 (IMP)hook_svc_fetch_dev, (IMP *)&orig_svc_fetch_dev);
     hook_method(cls, "provisionAnisetteForDevice:completion:",
                 (IMP)hook_svc_prov_dev, (IMP *)&orig_svc_prov_dev);
+    Class ctl = objc_getClass("AKAnisetteProvisioningController");
+    if (ctl) {
+        akd_log("controller class found, hooking");
+        hook_method(ctl, "anisetteDataWithError:", (IMP)hook_apc_data_err, (IMP *)&orig_apc_data_err);
+        hook_method(ctl, "anisetteDataWithCompletion:", (IMP)hook_apc_data_comp, (IMP *)&orig_apc_data_comp);
+        hook_method(ctl, "fetchAnisetteDataAndProvisionIfNecessary:error:", (IMP)hook_apc_fetch_err, (IMP *)&orig_apc_fetch_err);
+        hook_method(ctl, "fetchAnisetteDataAndProvisionIfNecessary:withCompletion:", (IMP)hook_apc_fetch_comp, (IMP *)&orig_apc_fetch_comp);
+    }
     akd_log("ready");
 }
