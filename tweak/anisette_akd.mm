@@ -886,7 +886,7 @@ static void list_aps_class_names(void) {
 
 
 static BOOL (*orig_sysready)(id, SEL);
-static BOOL hook_sysready(id self, SEL _cmd) { BOOL r = orig_sysready ? orig_sysready(self, _cmd) : NO; akd_log("APSDaemon _systemIsReady -> %d", (int)r); return r; }
+static BOOL hook_sysready(id self, SEL _cmd) { BOOL r = orig_sysready ? orig_sysready(self, _cmd) : NO; akd_log("APSDaemon _systemIsReady orig=%d -> force YES", (int)r); return YES; }
 static void (*orig_received_client)(id, SEL);
 static void hook_received_client(id self, SEL _cmd) { akd_log("APSDaemon receivedClientConnection called"); if (orig_received_client) orig_received_client(self, _cmd); }
 static void (*orig_enable_all)(id, SEL);
