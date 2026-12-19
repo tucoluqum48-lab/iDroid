@@ -976,6 +976,32 @@ static void hook_connectpeer(id self, SEL _cmd, id peer) {
     if (orig_connectpeer) orig_connectpeer(self, _cmd, peer);
 }
 
+
+static BOOL (*orig_reachable)(id, SEL, long long);
+static BOOL hook_reachable(id self, SEL _cmd, long long iface) {
+    BOOL r = orig_reachable ? orig_reachable(self, _cmd, iface) : NO;
+    akd_log("APSCourierConnectionManager _isInternetReachableOnInterface iface=%lld -> %d", iface, (int)r);
+    return r;
+}
+static BOOL (*orig_shoulduse)(id, SEL);
+static BOOL hook_shoulduse(id self, SEL _cmd) {
+    BOOL r = orig_shoulduse ? orig_shoulduse(self, _cmd) : NO;
+    akd_log("APSCourierConnectionManager shouldUseInternet -> %d", (int)r);
+    return r;
+}
+static long long (*orig_prefiface)(id, SEL);
+static long long hook_prefiface(id self, SEL _cmd) {
+    long long r = orig_prefiface ? orig_prefiface(self, _cmd) : -1;
+    akd_log("APSCourierConnectionManager preferredInterface -> %lld", r);
+    return r;
+}
+static BOOL (*orig_adjust)(id, SEL, long long);
+static BOOL hook_adjust(id self, SEL _cmd, long long pref) {
+    BOOL r = orig_adjust ? orig_adjust(self, _cmd, pref) : NO;
+    akd_log("APSCourierConnectionManager _adjustConnectionWithInterfacePreference pref=%lld -> %d", pref, (int)r);
+    return r;
+}
+
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -1038,6 +1064,13 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
                 hook_method(ac, "connectToEnvironment:onInterface:allowedInterfaceConstraint:useAlternatePort:keepAliveProxyMode:offloadInfo:",
                             (IMP)hook_cce, (IMP *)&orig_cce);
                 hook_method(ac, "shouldConnectOnInterface:", (IMP)hook_shouldconn, (IMP *)&orig_shouldconn);
+            }
+            Class cm = objc_getClass("APSCourierConnectionManager");
+            if (cm) {
+                hook_method(cm, "_isInternetReachableOnInterface:", (IMP)hook_reachable, (IMP *)&orig_reachable);
+                hook_method(cm, "shouldUseInternet", (IMP)hook_shoulduse, (IMP *)&orig_shoulduse);
+                hook_method(cm, "preferredInterface", (IMP)hook_prefiface, (IMP *)&orig_prefiface);
+                hook_method(cm, "_adjustConnectionWithInterfacePreference:", (IMP)hook_adjust, (IMP *)&orig_adjust);
             }
             Class nw = objc_getClass("APSNWTCPStream");
             if (nw) {
