@@ -989,6 +989,9 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
         dump_types("APSDaemon");
         dump_types("APSCourier");
         dump_types("APSConnectionServer");
+        dump_types("APSCourierConnection");
+        dump_types("APSCourierConnectionProtocolConnection");
+        dump_types("APSNWTCPStream");
         {
             Class cd = objc_getClass("APSDaemon");
             if (cd) {
