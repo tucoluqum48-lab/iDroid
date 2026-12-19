@@ -138,6 +138,37 @@ static void hook_svc_prov(id self, SEL _cmd, id ctx, void (^completion)(BOOL, NS
     if (orig_svc_prov) orig_svc_prov(self, _cmd, ctx, completion);
 }
 
+
+static void (*orig_svc_fetch_dev)(id, SEL, BOOL, id, void (^)(id, NSError *));
+static void hook_svc_fetch_dev(id self, SEL _cmd, BOOL prov, id device, void (^completion)(id, NSError *)) {
+    akd_log("hook_svc_fetch_dev called completion=%p", completion);
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(data, nil); return; }
+            if (orig_svc_fetch_dev) orig_svc_fetch_dev(self, _cmd, prov, device, completion);
+            else completion(nil, nil);
+        });
+        return;
+    }
+    if (orig_svc_fetch_dev) orig_svc_fetch_dev(self, _cmd, prov, device, completion);
+}
+
+static void (*orig_svc_prov_dev)(id, SEL, id, void (^)(BOOL, NSError *));
+static void hook_svc_prov_dev(id self, SEL _cmd, id device, void (^completion)(BOOL, NSError *)) {
+    akd_log("hook_svc_prov_dev called completion=%p", completion);
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(YES, nil); return; }
+            if (orig_svc_prov_dev) orig_svc_prov_dev(self, _cmd, device, completion);
+            else completion(NO, nil);
+        });
+        return;
+    }
+    if (orig_svc_prov_dev) orig_svc_prov_dev(self, _cmd, device, completion);
+}
+
 static void dump_methods(const char *cname) {
     Class c = objc_getClass(cname);
     if (!c) { akd_log("dump %s: nil", cname); return; }
@@ -167,12 +198,13 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (!cls) { akd_log("no AKAnisetteProvisioningService"); return; }
-    dump_methods("AKAnisetteProvisioningService");
-    dump_methods("AKAnisetteProvisioningController");
-    dump_methods("AKAnisetteData");
     hook_method(cls, "fetchAnisetteDataForContext:provisionIfNecessary:withCompletion:",
                 (IMP)hook_svc_fetch, (IMP *)&orig_svc_fetch);
     hook_method(cls, "provisionAnisetteForContext:withCompletion:",
                 (IMP)hook_svc_prov, (IMP *)&orig_svc_prov);
+    hook_method(cls, "fetchAnisetteDataAndProvisionIfNecessary:device:completion:",
+                (IMP)hook_svc_fetch_dev, (IMP *)&orig_svc_fetch_dev);
+    hook_method(cls, "provisionAnisetteForDevice:completion:",
+                (IMP)hook_svc_prov_dev, (IMP *)&orig_svc_prov_dev);
     akd_log("ready");
 }
