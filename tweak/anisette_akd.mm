@@ -837,8 +837,8 @@ static void hook_rcin(id self, SEL _cmd) {
 static BOOL (*orig_connstream)(id, SEL, long long);
 static BOOL hook_connstream(id self, SEL _cmd, long long pref) {
     BOOL r = orig_connstream ? orig_connstream(self, _cmd, pref) : NO;
-    akd_log("aps _connectStreamWithInterfacePreference pref=%lld -> %d", pref, (int)r);
-    return r;
+    akd_log("aps _connectStreamWithInterfacePreference pref=%lld orig=%d -> force YES", pref, (int)r);
+    return YES;
 }
 static BOOL (*orig_shouldconn)(id, SEL, long long);
 static BOOL hook_shouldconn(id self, SEL _cmd, long long iface) {
