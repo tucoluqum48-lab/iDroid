@@ -945,6 +945,31 @@ static void hook_setupforuser(id self, SEL _cmd, id user, id dep) {
     if (orig_setupforuser) orig_setupforuser(self, _cmd, user, dep);
 }
 
+
+static void (*orig_cce)(id, SEL, id, long long, long long, BOOL, unsigned long long, id);
+static void hook_cce(id self, SEL _cmd, id env, long long iface, long long constraint, BOOL alt, unsigned long long kap, id off) {
+    NSString *es = env ? [env description] : nil;
+    akd_log("APSCourierConnection connectToEnvironment env=%s iface=%lld constraint=%lld alt=%d kap=%llu off=%p", es ? [es UTF8String] : "?", iface, constraint, (int)alt, kap, off);
+    if (orig_cce) orig_cce(self, _cmd, env, iface, constraint, alt, kap, off);
+}
+static void (*orig_openoff)(id, SEL, id);
+static void hook_openoff(id self, SEL _cmd, id off) {
+    akd_log("APSNWTCPStream openWithOffloadInfo called");
+    if (orig_openoff) orig_openoff(self, _cmd, off);
+}
+static void (*orig_hstate)(id, SEL, int, id);
+static void hook_hstate(id self, SEL _cmd, int state, id err) {
+    NSString *es = err ? [err description] : nil;
+    akd_log("APSNWTCPStream handleState state=%d err=%s", state, es ? [es UTF8String] : "(nil)");
+    if (orig_hstate) orig_hstate(self, _cmd, state, err);
+}
+static void (*orig_connectpeer)(id, SEL, id);
+static void hook_connectpeer(id self, SEL _cmd, id peer) {
+    NSString *ps = peer ? [peer description] : nil;
+    akd_log("APSNWTCPStream _connectToServerWithPeerName %s", ps ? [ps UTF8String] : "?");
+    if (orig_connectpeer) orig_connectpeer(self, _cmd, peer);
+}
+
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -1000,6 +1025,17 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
                 hook_method(cd, "_enableAllCouriers", (IMP)hook_enable_all, (IMP *)&orig_enable_all);
                 hook_method(cd, "requestCourierConnections", (IMP)hook_req_conns, (IMP *)&orig_req_conns);
                 hook_method(cd, "createCourierForEnvironment:", (IMP)hook_create_courier, (IMP *)&orig_create_courier);
+            }
+            Class ac = objc_getClass("APSCourierConnection");
+            if (ac) {
+                hook_method(ac, "connectToEnvironment:onInterface:allowedInterfaceConstraint:useAlternatePort:keepAliveProxyMode:offloadInfo:",
+                            (IMP)hook_cce, (IMP *)&orig_cce);
+            }
+            Class nw = objc_getClass("APSNWTCPStream");
+            if (nw) {
+                hook_method(nw, "openWithOffloadInfo:", (IMP)hook_openoff, (IMP *)&orig_openoff);
+                hook_method(nw, "handleState:error:", (IMP)hook_hstate, (IMP *)&orig_hstate);
+                hook_method(nw, "_connectToServerWithPeerName:", (IMP)hook_connectpeer, (IMP *)&orig_connectpeer);
             }
             Class cc = objc_getClass("APSCourier");
             if (cc) {
