@@ -287,7 +287,8 @@ static id build_baa_attestation(void) {
     SEL ex = sel_registerName("setClientOrHostExcludesBAA:");
     if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(obj, sel_registerName("respondsToSelector:"), ex))
         ((void (*)(id, SEL, BOOL))objc_msgSend)(obj, ex, YES);
-    akd_log("build_baa: built %p", obj);
+    NSString *d = [obj description];
+    akd_log("build_baa: built %p desc=%s", obj, d ? [d UTF8String] : "(nil)");
     return obj;
 }
 
