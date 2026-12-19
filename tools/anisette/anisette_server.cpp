@@ -63,7 +63,11 @@ int main(int argc, char** argv) {
     int port = argc > 2 ? atoi(argv[2]) : 6969;
 
     apple_auth::ClientOptions opt;
-    opt.device_platform = apple_auth::DevicePlatform::mac;
+    opt.device_platform = apple_auth::DevicePlatform::iphone;
+    opt.iphone_device.model = "iPhone14,7";
+    opt.iphone_device.ios_version = "27.2.1";
+    opt.iphone_device.ios_build = "24B156";
+    opt.serial_number = std::string("NMF0PLRFY2JK");
     apple_auth::Client client(state_dir, opt);
 
     std::mutex mu;
