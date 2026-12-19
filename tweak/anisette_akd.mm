@@ -378,6 +378,43 @@ static void hook_apc_signed_hdr(id self, SEL _cmd, id completion) {
     if (orig_apc_signed_hdr) orig_apc_signed_hdr(self, _cmd, completion);
 }
 
+
+static void (*orig_svc_att_dev)(id, SEL, id, id, id);
+static void hook_svc_att_dev(id self, SEL _cmd, id device, id req, id completion) {
+    akd_log("svc attestationDataForDevice:withRequest:completion: called");
+    if (completion) {
+        void (^cb)(id, NSError *) = (void (^)(id, NSError *))completion;
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id baa = build_baa_attestation();
+            if (baa) { cb(baa, nil); return; }
+            if (orig_svc_att_dev) orig_svc_att_dev(self, _cmd, device, req, cb);
+            else cb(nil, nil);
+        });
+        return;
+    }
+    if (orig_svc_att_dev) orig_svc_att_dev(self, _cmd, device, req, completion);
+}
+static void (*orig_svc_att_data_u)(id, SEL, id, id);
+static void hook_svc_att_data_u(id self, SEL _cmd, id data, id completion) {
+    akd_log("svc _attestationDataForRequestData:completion: called");
+    if (completion) {
+        void (^cb)(id, NSError *) = (void (^)(id, NSError *))completion;
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id baa = build_baa_attestation();
+            if (baa) { cb(baa, nil); return; }
+            if (orig_svc_att_data_u) orig_svc_att_data_u(self, _cmd, data, cb);
+            else cb(nil, nil);
+        });
+        return;
+    }
+    if (orig_svc_att_data_u) orig_svc_att_data_u(self, _cmd, data, completion);
+}
+static void (*orig_svc_refresh_baa)(id, SEL, id);
+static void hook_svc_refresh_baa(id self, SEL _cmd, id completion) {
+    akd_log("svc refreshBAADeviceTokenWithCompletion called");
+    if (orig_svc_refresh_baa) orig_svc_refresh_baa(self, _cmd, completion);
+}
+
 static void (*orig_auth_ctx)(id, SEL, id, id);
 static void hook_auth_ctx(id self, SEL _cmd, id ctx, id completion) {
     NSString *desc = ctx ? [ctx description] : nil;
@@ -569,6 +606,12 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
                     (IMP)hook_svc_erase_dev, (IMP *)&orig_svc_erase_dev);
         hook_method(cls, "attestationDataForRequestData:completion:",
                     (IMP)hook_svc_att_data, (IMP *)&orig_svc_att_data);
+        hook_method(cls, "attestationDataForDevice:withRequest:completion:",
+                    (IMP)hook_svc_att_dev, (IMP *)&orig_svc_att_dev);
+        hook_method(cls, "_attestationDataForRequestData:completion:",
+                    (IMP)hook_svc_att_data_u, (IMP *)&orig_svc_att_data_u);
+        hook_method(cls, "refreshBAADeviceTokenWithCompletion:",
+                    (IMP)hook_svc_refresh_baa, (IMP *)&orig_svc_refresh_baa);
         hook_method(cls, "fetchSignedDeviceInfoHeadersWithCompletion:",
                     (IMP)hook_svc_signed_headers, (IMP *)&orig_svc_signed_headers);
         hook_method(cls, "resetDeviceIdentityWithCompletion:",
