@@ -857,9 +857,32 @@ static id (*orig_public_token)(id, SEL);
 static id hook_public_token(id self, SEL _cmd) {
     id r = orig_public_token ? orig_public_token(self, _cmd) : nil;
     NSUInteger len = (r && [r respondsToSelector:@selector(length)]) ? [(NSData *)r length] : 0;
-    akd_log("APSConnection publicToken -> %p len=%lu", r, (unsigned long)len);
+    BOOL conn = NO, hasid = NO;
+    SEL s1 = sel_registerName("isConnected");
+    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"), s1))
+        conn = ((BOOL (*)(id, SEL))objc_msgSend)(self, s1);
+    SEL s2 = sel_registerName("hasIdentity");
+    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"), s2))
+        hasid = ((BOOL (*)(id, SEL))objc_msgSend)(self, s2);
+    akd_log("APSConnection publicToken -> %p len=%lu isConnected=%d hasIdentity=%d", r, (unsigned long)len, (int)conn, (int)hasid);
     return r;
 }
+
+static void list_aps_class_names(void) {
+    int n = objc_getClassList(NULL, 0);
+    if (n <= 0) return;
+    Class *buf = (Class *)malloc(sizeof(Class) * (size_t)n);
+    if (!buf) return;
+    int m = objc_getClassList(buf, n);
+    int hits = 0;
+    for (int i = 0; i < m; i++) {
+        const char *cn = class_getName(buf[i]);
+        if (cn && strstr(cn, "APS") && hits < 120) { akd_log("apscn %s", cn); hits++; }
+    }
+    free(buf);
+    akd_log("apscn hits=%d", hits);
+}
+
 
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
@@ -901,6 +924,7 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     }
     if (pn && strcmp(pn, "apsd") == 0) {
         scan_aps_token_methods();
+        list_aps_class_names();
         Class c1 = objc_getClass("APSMultiClientIdentityProvider");
         if (c1) hook_method(c1, "fetchClientIdentityWithReason:hasExistingToken:completionHandler:",
                             (IMP)hook_fetch_ci, (IMP *)&orig_fetch_ci);
