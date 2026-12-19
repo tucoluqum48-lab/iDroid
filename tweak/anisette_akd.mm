@@ -416,15 +416,15 @@ static void hook_svc_refresh_baa(id self, SEL _cmd, id completion) {
 }
 
 
-static void (*orig_aia_req)(id, SEL, id, void *, id, id, id, id, id, id);
-static id hook_aia_req(id self, SEL _cmd, id url, void *data, id ci, id pci, id cci, id team, id cid, id hdrs) {
+static id (*orig_aia_req)(id, SEL, id, id, id, id, id, id, id, id);
+static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci, id team, id cid, id hdrs) {
     NSString *us = nil;
     if (url) {
         if ([url isKindOfClass:[NSURL class]]) us = [(NSURL *)url absoluteString];
         else us = [url description];
     }
-    NSString *ds = data ? [(id)data description] : nil;
-    NSString *hs = hdrs ? [(id)hdrs description] : nil;
+    NSString *ds = data ? [data description] : nil;
+    NSString *hs = hdrs ? [hdrs description] : nil;
     akd_log("AIASSession req url=%s\n  data=%s\n  hdrs=%s", us ? [us UTF8String] : "(nil)", ds ? [ds UTF8String] : "(nil)", hs ? [hs UTF8String] : "(nil)");
     if (orig_aia_req) return orig_aia_req(self, _cmd, url, data, ci, pci, cci, team, cid, hdrs);
     return nil;
