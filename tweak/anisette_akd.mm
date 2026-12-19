@@ -255,9 +255,46 @@ static void hook_svc_erase_dev(id self, SEL _cmd, id device, id completion) {
     akd_log("svc eraseAnisetteForDevice:completion: called");
     if (orig_svc_erase_dev) orig_svc_erase_dev(self, _cmd, device, completion);
 }
+static id build_baa_attestation(void) {
+    id ani = anisette_from_local();
+    if (!ani) return nil;
+    Class baa = objc_getClass("AKBAAAttestationData");
+    akd_log("build_baa: AKBAAAttestationData=%p", baa);
+    if (!baa) {
+        akd_log("build_baa: AKAttestationData=%p", objc_getClass("AKAttestationData"));
+        return nil;
+    }
+    id obj = ((id (*)(id, SEL))objc_msgSend)((id)baa, sel_registerName("alloc"));
+    obj = ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName("init"));
+    if (!obj) return nil;
+    SEL upd = sel_registerName("updateFromAnisetteData:");
+    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(obj, sel_registerName("respondsToSelector:"), upd)) {
+        ((void (*)(id, SEL, id))objc_msgSend)(obj, upd, ani);
+    } else {
+        ((void (*)(id, SEL, id))objc_msgSend)(obj, sel_registerName("setMachineID:"), ((id (*)(id, SEL))objc_msgSend)(ani, sel_registerName("machineID")));
+        ((void (*)(id, SEL, id))objc_msgSend)(obj, sel_registerName("setOneTimePassword:"), ((id (*)(id, SEL))objc_msgSend)(ani, sel_registerName("oneTimePassword")));
+        ((void (*)(id, SEL, unsigned long long))objc_msgSend)(obj, sel_registerName("setRoutingInfo:"), ((unsigned long long (*)(id, SEL))objc_msgSend)(ani, sel_registerName("routingInfo")));
+    }
+    SEL ex = sel_registerName("setClientOrHostExcludesBAA:");
+    if (((BOOL (*)(id, SEL, SEL))objc_msgSend)(obj, sel_registerName("respondsToSelector:"), ex))
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(obj, ex, YES);
+    akd_log("build_baa: built %p", obj);
+    return obj;
+}
+
 static void (*orig_svc_att_data)(id, SEL, id, id);
 static void hook_svc_att_data(id self, SEL _cmd, id data, id completion) {
-    akd_log("svc attestationDataForRequestData:completion: called");
+    akd_log("svc attestationDataForRequestData:completion: called completion=%p", completion);
+    if (completion) {
+        void (^cb)(id, NSError *) = (void (^)(id, NSError *))completion;
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id baa = build_baa_attestation();
+            if (baa) { cb(baa, nil); return; }
+            if (orig_svc_att_data) orig_svc_att_data(self, _cmd, data, cb);
+            else cb(nil, nil);
+        });
+        return;
+    }
     if (orig_svc_att_data) orig_svc_att_data(self, _cmd, data, completion);
 }
 static void (*orig_svc_signed_headers)(id, SEL, id);
