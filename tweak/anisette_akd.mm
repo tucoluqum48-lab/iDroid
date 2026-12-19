@@ -260,6 +260,7 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (cls) {
+        dump_types("AKAnisetteProvisioningService");
         hook_method(cls, "fetchAnisetteDataForContext:provisionIfNecessary:withCompletion:",
                     (IMP)hook_svc_fetch, (IMP *)&orig_svc_fetch);
         hook_method(cls, "provisionAnisetteForContext:withCompletion:",
