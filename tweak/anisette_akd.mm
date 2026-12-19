@@ -679,8 +679,9 @@ static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
     }
     const char *body = bd ? (const char *)[bd bytes] : NULL;
     NSUInteger blen = bd ? [bd length] : 0;
-    akd_log("NSURLSession req url=%s blen=%lu body=%.*s", us ? [us UTF8String] : "(nil)",
-            (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "");
+    NSString *hs = req ? [[(NSURLRequest *)req allHTTPHeaderFields] description] : nil;
+    akd_log("NSURLSession req url=%s blen=%lu body=%.*s\n  hdrs=%s", us ? [us UTF8String] : "(nil)",
+            (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "", hs ? [hs UTF8String] : "(nil)");
     id wrapped = completion;
     if (completion) {
         void (^cb)(id, id, id) = (void (^)(id, id, id))completion;
@@ -734,8 +735,9 @@ static id hook_nsurl_dt_req(id self, SEL _cmd, id req) {
     }
     const char *body = bd ? (const char *)[bd bytes] : NULL;
     NSUInteger blen = bd ? [bd length] : 0;
-    akd_log("NSURLSession req(2) url=%s blen=%lu body=%.*s", us ? [us UTF8String] : "(nil)",
-            (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "");
+    NSString *hs = req ? [[(NSURLRequest *)req allHTTPHeaderFields] description] : nil;
+    akd_log("NSURLSession req(2) url=%s blen=%lu body=%.*s\n  hdrs=%s", us ? [us UTF8String] : "(nil)",
+            (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "", hs ? [hs UTF8String] : "(nil)");
     if (orig_nsurl_dt_req) return orig_nsurl_dt_req(self, _cmd, sendReq);
     return nil;
 }
