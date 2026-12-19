@@ -561,6 +561,7 @@ static void list_anisette_classes(void) {
     for (int i = 0; i < m; i++) {
         const char *nm = class_getName(buf[i]);
         if (nm && (strstr(nm, "Anisette") || strstr(nm, "anisette"))) akd_log("class: %s", nm);
+        if (nm && (strstr(nm, "AIA") || strstr(nm, "AuthSupport"))) akd_log("aiaclass: %s", nm);
     }
     free(buf);
 }
@@ -568,6 +569,8 @@ static void list_anisette_classes(void) {
 __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
     list_anisette_classes();
+    if (objc_getClass("AIASSession")) dump_types("AIASSession");
+    if (objc_getClass("AIASRequest")) dump_types("AIASRequest");
     dump_types("AKNativeAnisetteService");
     dump_types("AKClientAnisetteService");
     dump_types("AKPeerIDSAnisetteService");
