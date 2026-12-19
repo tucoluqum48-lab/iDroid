@@ -652,9 +652,28 @@ static void list_anisette_classes(void) {
     free(buf);
 }
 
+
+static void scan_age_classes(void) {
+    int n = objc_getClassList(NULL, 0);
+    if (n <= 0) return;
+    Class *buf = (Class *)malloc(sizeof(Class) * (size_t)n);
+    if (!buf) return;
+    int m = objc_getClassList(buf, n);
+    int dumped = 0;
+    for (int i = 0; i < m; i++) {
+        const char *nm = class_getName(buf[i]);
+        if (nm && strstr(nm, "AgeRange")) {
+            akd_log("ageclass: %s", nm);
+            if (dumped < 4) { dump_types(nm); dumped++; }
+        }
+    }
+    free(buf);
+}
+
 __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
     list_anisette_classes();
+    scan_age_classes();
     Class aias = objc_getClass("AIASSession");
     if (aias) {
         dump_types("AIASSession");
