@@ -138,6 +138,18 @@ static void hook_svc_prov(id self, SEL _cmd, id ctx, void (^completion)(BOOL, NS
     if (orig_svc_prov) orig_svc_prov(self, _cmd, ctx, completion);
 }
 
+static void dump_methods(const char *cname) {
+    Class c = objc_getClass(cname);
+    if (!c) { akd_log("dump %s: nil", cname); return; }
+    unsigned int count = 0;
+    Method *ms = class_copyMethodList(c, &count);
+    akd_log("dump %s: %u methods", cname, count);
+    for (unsigned i = 0; i < count; i++) {
+        akd_log("  %s", sel_getName(method_getName(ms[i])));
+    }
+    if (ms) free(ms);
+}
+
 static void hook_method(Class cls, const char *selname, IMP repl, IMP *orig) {
     SEL sel = sel_registerName(selname);
     Method m = class_getInstanceMethod(cls, sel);
@@ -155,6 +167,9 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (!cls) { akd_log("no AKAnisetteProvisioningService"); return; }
+    dump_methods("AKAnisetteProvisioningService");
+    dump_methods("AKAnisetteProvisioningController");
+    dump_methods("AKAnisetteData");
     hook_method(cls, "fetchAnisetteDataForContext:provisionIfNecessary:withCompletion:",
                 (IMP)hook_svc_fetch, (IMP *)&orig_svc_fetch);
     hook_method(cls, "provisionAnisetteForContext:withCompletion:",
