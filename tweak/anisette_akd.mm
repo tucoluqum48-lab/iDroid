@@ -237,6 +237,18 @@ static void hook_anisette_service_class(const char *nm) {
                 (IMP)hook_native_prov, (IMP *)&orig_native_prov);
 }
 
+
+static void (*orig_auth_ctx)(id, SEL, id, id);
+static void hook_auth_ctx(id self, SEL _cmd, id ctx, id completion) {
+    akd_log("hook_auth_ctx called ctx=%p completion=%p", ctx, completion);
+    if (orig_auth_ctx) orig_auth_ctx(self, _cmd, ctx, completion);
+}
+static void (*orig_auth_ctx_u)(id, SEL, id, id);
+static void hook_auth_ctx_u(id self, SEL _cmd, id ctx, id completion) {
+    akd_log("hook_auth_ctx_u called ctx=%p completion=%p", ctx, completion);
+    if (orig_auth_ctx_u) orig_auth_ctx_u(self, _cmd, ctx, completion);
+}
+
 static id (*orig_svc_data_dev)(id, SEL, id, BOOL);
 static id hook_svc_data_dev(id self, SEL _cmd, id device, BOOL prov) {
     akd_log("hook_svc_data_dev called prov=%d", (int)prov);
@@ -355,7 +367,12 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     dump_types("AKClientAnisetteService");
     dump_types("AKPeerIDSAnisetteService");
     dump_types("AKActiveAnisetteDSIDFetcher");
-    if (objc_getClass("AKAppleIDAuthenticationController")) dump_types("AKAppleIDAuthenticationController");
+    Class authc = objc_getClass("AKAppleIDAuthenticationController");
+    if (authc) {
+        akd_log("hook AKAppleIDAuthenticationController");
+        hook_method(authc, "authenticateWithContext:completion:", (IMP)hook_auth_ctx, (IMP *)&orig_auth_ctx);
+        hook_method(authc, "_authenticateWithContext:completion:", (IMP)hook_auth_ctx_u, (IMP *)&orig_auth_ctx_u);
+    }
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (cls) {
