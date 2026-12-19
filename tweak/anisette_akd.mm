@@ -925,6 +925,9 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     if (pn && strcmp(pn, "apsd") == 0) {
         scan_aps_token_methods();
         list_aps_class_names();
+        dump_types("APSDaemon");
+        dump_types("APSCourier");
+        dump_types("APSConnectionServer");
         Class c1 = objc_getClass("APSMultiClientIdentityProvider");
         if (c1) hook_method(c1, "fetchClientIdentityWithReason:hasExistingToken:completionHandler:",
                             (IMP)hook_fetch_ci, (IMP *)&orig_fetch_ci);
