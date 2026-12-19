@@ -416,6 +416,14 @@ static void hook_svc_refresh_baa(id self, SEL _cmd, id completion) {
 }
 
 
+static void set_ci(NSMutableDictionary *m, NSString *key, id val) {
+    NSString *found = nil;
+    for (id k in m) {
+        if ([k isKindOfClass:[NSString class]] && [(NSString *)k caseInsensitiveCompare:key] == NSOrderedSame) { found = (NSString *)k; break; }
+    }
+    if (found) m[found] = val; else m[key] = val;
+}
+
 static id (*orig_aia_req)(id, SEL, id, id, id, id, id, id, id, id);
 static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci, id team, id cid, id hdrs) {
     NSString *us = nil;
@@ -425,8 +433,42 @@ static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci
     }
     NSString *ds = data ? [data description] : nil;
     NSString *hs = hdrs ? [hdrs description] : nil;
-    akd_log("AIASSession req url=%s\n  data=%s\n  hdrs=%s", us ? [us UTF8String] : "(nil)", ds ? [ds UTF8String] : "(nil)", hs ? [hs UTF8String] : "(nil)");
-    if (orig_aia_req) return orig_aia_req(self, _cmd, url, data, ci, pci, cci, team, cid, hdrs);
+    akd_log("AIASSession req url=%s\n  data=%s\n  hdrs=%s\n  clientInfo=%s", us ? [us UTF8String] : "(nil)", ds ? [ds UTF8String] : "(nil)", hs ? [hs UTF8String] : "(nil)", ci ? [[ci description] UTF8String] : "(nil)");
+
+    id effData = data, effCi = ci, effHdrs = hdrs;
+    if (us && [us containsString:@"gsa.apple.com"]) {
+        size_t jlen = 0;
+        char *json = http_get("/", &jlen);
+        if (json) {
+            char *ci_c = json_get(json, "X-MMe-Client-Info");
+            char *did_c = json_get(json, "X-Mme-Device-Id");
+            if (ci_c && did_c) {
+                NSString *ci_s = [NSString stringWithUTF8String:ci_c];
+                NSString *did_s = [NSString stringWithUTF8String:did_c];
+                effCi = ci_s;
+                NSMutableDictionary *mh = hdrs && [hdrs isKindOfClass:[NSDictionary class]]
+                    ? [hdrs mutableCopy] : [NSMutableDictionary dictionary];
+                set_ci(mh, @"X-MMe-Client-Info", ci_s);
+                set_ci(mh, @"X-Mme-Device-Id", did_s);
+                effHdrs = mh;
+                if (data && [data isKindOfClass:[NSDictionary class]]) {
+                    NSDictionary *dd = (NSDictionary *)data;
+                    id cpd = dd[@"cpd"];
+                    if (cpd && [cpd isKindOfClass:[NSDictionary class]]) {
+                        NSMutableDictionary *md = [dd mutableCopy];
+                        NSMutableDictionary *mc = [(NSDictionary *)cpd mutableCopy];
+                        set_ci(mc, @"X-Mme-Device-Id", did_s);
+                        set_ci(mc, @"X-MMe-Client-Info", ci_s);
+                        md[@"cpd"] = mc;
+                        effData = md;
+                    }
+                }
+                akd_log("AIA aligned gsa identity ci=%s did=%s", ci_c, did_c);
+            }
+            free(ci_c); free(did_c); free(json);
+        }
+    }
+    if (orig_aia_req) return orig_aia_req(self, _cmd, url, effData, effCi, pci, cci, team, cid, effHdrs);
     return nil;
 }
 
