@@ -661,6 +661,22 @@ static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
         us = [(NSURLRequest *)req URL].absoluteString;
         bd = [(NSURLRequest *)req HTTPBody];
     }
+    id sendReq = req;
+    if (req && !bd) {
+        NSInputStream *st = [(NSURLRequest *)req HTTPBodyStream];
+        if (st) {
+            [st open];
+            NSMutableData *md = [NSMutableData data];
+            uint8_t buf[2048];
+            NSInteger nn;
+            while ((nn = [st read:buf maxLength:sizeof buf]) > 0) [md appendBytes:buf length:(NSUInteger)nn];
+            [st close];
+            bd = md;
+            NSMutableURLRequest *m2 = [(NSURLRequest *)req mutableCopy];
+            [m2 setHTTPBody:md];
+            sendReq = m2;
+        }
+    }
     const char *body = bd ? (const char *)[bd bytes] : NULL;
     NSUInteger blen = bd ? [bd length] : 0;
     akd_log("NSURLSession req url=%s blen=%lu body=%.*s", us ? [us UTF8String] : "(nil)",
@@ -689,7 +705,7 @@ static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
         };
         wrapped = w;
     }
-    if (orig_nsurl_dt_req_comp) return orig_nsurl_dt_req_comp(self, _cmd, req, wrapped);
+    if (orig_nsurl_dt_req_comp) return orig_nsurl_dt_req_comp(self, _cmd, sendReq, wrapped);
     return nil;
 }
 
@@ -700,11 +716,27 @@ static id hook_nsurl_dt_req(id self, SEL _cmd, id req) {
         us = [(NSURLRequest *)req URL].absoluteString;
         bd = [(NSURLRequest *)req HTTPBody];
     }
+    id sendReq = req;
+    if (req && !bd) {
+        NSInputStream *st = [(NSURLRequest *)req HTTPBodyStream];
+        if (st) {
+            [st open];
+            NSMutableData *md = [NSMutableData data];
+            uint8_t buf[2048];
+            NSInteger nn;
+            while ((nn = [st read:buf maxLength:sizeof buf]) > 0) [md appendBytes:buf length:(NSUInteger)nn];
+            [st close];
+            bd = md;
+            NSMutableURLRequest *m2 = [(NSURLRequest *)req mutableCopy];
+            [m2 setHTTPBody:md];
+            sendReq = m2;
+        }
+    }
     const char *body = bd ? (const char *)[bd bytes] : NULL;
     NSUInteger blen = bd ? [bd length] : 0;
     akd_log("NSURLSession req(2) url=%s blen=%lu body=%.*s", us ? [us UTF8String] : "(nil)",
             (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "");
-    if (orig_nsurl_dt_req) return orig_nsurl_dt_req(self, _cmd, req);
+    if (orig_nsurl_dt_req) return orig_nsurl_dt_req(self, _cmd, sendReq);
     return nil;
 }
 
