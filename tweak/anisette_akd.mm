@@ -665,7 +665,23 @@ static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
     NSUInteger blen = bd ? [bd length] : 0;
     akd_log("NSURLSession req url=%s blen=%lu body=%.*s", us ? [us UTF8String] : "(nil)",
             (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "");
-    if (orig_nsurl_dt_req_comp) return orig_nsurl_dt_req_comp(self, _cmd, req, completion);
+    id wrapped = completion;
+    if (completion) {
+        void (^cb)(id, id, id) = (void (^)(id, id, id))completion;
+        NSString *us2 = us;
+        void (^w)(id, id, id) = ^(id data, id resp, id err) {
+            NSData *d = data ? (NSData *)data : nil;
+            NSUInteger dl = d ? [d length] : 0;
+            const char *db = d ? (const char *)[d bytes] : NULL;
+            NSInteger st = 0;
+            if (resp) { st = [(NSHTTPURLResponse *)resp statusCode]; }
+            akd_log("NSURLSession resp url=%s status=%ld len=%lu body=%.*s", us2 ? [us2 UTF8String] : "(nil)",
+                    (long)st, (unsigned long)dl, (int)(dl > 800 ? 800 : dl), db ? db : "");
+            cb(data, resp, err);
+        };
+        wrapped = w;
+    }
+    if (orig_nsurl_dt_req_comp) return orig_nsurl_dt_req_comp(self, _cmd, req, wrapped);
     return nil;
 }
 
