@@ -998,8 +998,8 @@ static long long hook_prefiface(id self, SEL _cmd) {
 static BOOL (*orig_adjust)(id, SEL, long long);
 static BOOL hook_adjust(id self, SEL _cmd, long long pref) {
     BOOL r = orig_adjust ? orig_adjust(self, _cmd, pref) : NO;
-    akd_log("APSCourierConnectionManager _adjustConnectionWithInterfacePreference pref=%lld -> %d", pref, (int)r);
-    return r;
+    akd_log("APSCourierConnectionManager _adjustConnectionWithInterfacePreference pref=%lld orig=%d -> force YES", pref, (int)r);
+    return YES;
 }
 
 static void scan_aps_token_methods(void) {
