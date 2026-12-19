@@ -819,8 +819,38 @@ static void scan_age_classes(void) {
     free(buf);
 }
 
+
+static void scan_aps_token_methods(void) {
+    int n = objc_getClassList(NULL, 0);
+    if (n <= 0) return;
+    Class *buf = (Class *)malloc(sizeof(Class) * (size_t)n);
+    if (!buf) return;
+    int m = objc_getClassList(buf, n);
+    int hits = 0;
+    for (int i = 0; i < m; i++) {
+        const char *cn = class_getName(buf[i]);
+        if (!cn) continue;
+        if (!(strstr(cn, "APS") || strstr(cn, "Push") || strstr(cn, "Courier"))) continue;
+        unsigned int cnt = 0;
+        Method *ms = class_copyMethodList(buf[i], &cnt);
+        for (unsigned int j = 0; j < cnt; j++) {
+            const char *sn = sel_getName(method_getName(ms[j]));
+            if (sn && (strstr(sn, "oken") || strstr(sn, "Token") || strstr(sn, "onnect"))) {
+                akd_log("apsmeth %s %s", cn, sn);
+                hits++;
+            }
+        }
+        if (ms) free(ms);
+        if (hits > 200) break;
+    }
+    free(buf);
+    akd_log("aps scan hits=%d", hits);
+}
+
 __attribute__((constructor)) static void anisette_akd_init(void) {
-    akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
+    const char *pn = getprogname();
+    akd_log("ctor: enter prog=%s", pn ? pn : "?");
+    if (pn && strcmp(pn, "apsd") == 0) scan_aps_token_methods();
     list_anisette_classes();
     scan_age_classes();
     Class aias = objc_getClass("AIASSession");
