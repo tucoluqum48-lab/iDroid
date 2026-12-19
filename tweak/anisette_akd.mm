@@ -415,6 +415,29 @@ static void hook_svc_refresh_baa(id self, SEL _cmd, id completion) {
     if (orig_svc_refresh_baa) orig_svc_refresh_baa(self, _cmd, completion);
 }
 
+
+static void (*orig_aia_req)(id, SEL, id, void *, id, id, id, id, id, id);
+static id hook_aia_req(id self, SEL _cmd, id url, void *data, id ci, id pci, id cci, id team, id cid, id hdrs) {
+    NSString *us = nil;
+    if (url) {
+        if ([url isKindOfClass:[NSURL class]]) us = [(NSURL *)url absoluteString];
+        else us = [url description];
+    }
+    NSString *ds = data ? [(id)data description] : nil;
+    NSString *hs = hdrs ? [(id)hdrs description] : nil;
+    akd_log("AIASSession req url=%s\n  data=%s\n  hdrs=%s", us ? [us UTF8String] : "(nil)", ds ? [ds UTF8String] : "(nil)", hs ? [hs UTF8String] : "(nil)");
+    if (orig_aia_req) return orig_aia_req(self, _cmd, url, data, ci, pci, cci, team, cid, hdrs);
+    return nil;
+}
+
+static void (*orig_aia_didrecv)(id, SEL, id, id, id);
+static void hook_aia_didrecv(id self, SEL _cmd, id session, id task, id data) {
+    NSUInteger len = [data respondsToSelector:@selector(length)] ? [data length] : 0;
+    const char *bytes = [data respondsToSelector:@selector(bytes)] ? (const char *)[data bytes] : NULL;
+    akd_log("AIA recv data len=%lu str=%.*s", (unsigned long)len, bytes ? (int)(len > 1500 ? 1500 : len) : 0, bytes ? bytes : "");
+    if (orig_aia_didrecv) orig_aia_didrecv(self, _cmd, session, task, data);
+}
+
 static void (*orig_auth_ctx)(id, SEL, id, id);
 static void hook_auth_ctx(id self, SEL _cmd, id ctx, id completion) {
     NSString *desc = ctx ? [ctx description] : nil;
@@ -569,7 +592,13 @@ static void list_anisette_classes(void) {
 __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
     list_anisette_classes();
-    if (objc_getClass("AIASSession")) dump_types("AIASSession");
+    Class aias = objc_getClass("AIASSession");
+    if (aias) {
+        dump_types("AIASSession");
+        hook_method(aias, "requestWithURL:data:clientInfo:proxiedClientInfo:companionClientInfo:appleITeamId:appleIClientId:additionalHeaders:",
+                    (IMP)hook_aia_req, (IMP *)&orig_aia_req);
+        hook_method(aias, "URLSession:dataTask:didReceiveData:", (IMP)hook_aia_didrecv, (IMP *)&orig_aia_didrecv);
+    }
     if (objc_getClass("AIASRequest")) dump_types("AIASRequest");
     dump_types("AKNativeAnisetteService");
     dump_types("AKClientAnisetteService");
