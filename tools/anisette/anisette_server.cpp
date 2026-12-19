@@ -67,7 +67,8 @@ int main(int argc, char** argv) {
     opt.iphone_device.model = "iPhone14,7";
     opt.iphone_device.ios_version = "27.2.1";
     opt.iphone_device.ios_build = "24B156";
-    opt.serial_number = std::string("NMF0PLRFY2JK");
+    opt.serial_number = std::string("PJ0VXJ8NUGDZ");
+    opt.headers["X-Mme-Device-Id"] = "00000000-0000702DCE1BD646";
     apple_auth::Client client(state_dir, opt);
 
     std::mutex mu;
