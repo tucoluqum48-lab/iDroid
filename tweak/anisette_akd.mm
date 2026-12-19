@@ -884,6 +884,26 @@ static void list_aps_class_names(void) {
 }
 
 
+
+static BOOL (*orig_sysready)(id, SEL);
+static BOOL hook_sysready(id self, SEL _cmd) { BOOL r = orig_sysready ? orig_sysready(self, _cmd) : NO; akd_log("APSDaemon _systemIsReady -> %d", (int)r); return r; }
+static void (*orig_received_client)(id, SEL);
+static void hook_received_client(id self, SEL _cmd) { akd_log("APSDaemon receivedClientConnection called"); if (orig_received_client) orig_received_client(self, _cmd); }
+static void (*orig_enable_all)(id, SEL);
+static void hook_enable_all(id self, SEL _cmd) { akd_log("APSDaemon _enableAllCouriers called"); if (orig_enable_all) orig_enable_all(self, _cmd); }
+static void (*orig_req_conns)(id, SEL);
+static void hook_req_conns(id self, SEL _cmd) { akd_log("APSDaemon requestCourierConnections called"); if (orig_req_conns) orig_req_conns(self, _cmd); }
+static id (*orig_create_courier)(id, SEL, id);
+static id hook_create_courier(id self, SEL _cmd, id env) {
+    id r = orig_create_courier ? orig_create_courier(self, _cmd, env) : nil;
+    akd_log("APSDaemon createCourierForEnvironment %s -> %p", env ? [[env description] UTF8String] : "?", r);
+    return r;
+}
+static void (*orig_courier_setenabled)(id, SEL, BOOL);
+static void hook_courier_setenabled(id self, SEL _cmd, BOOL en) { akd_log("APSCourier setEnabled %d", (int)en); if (orig_courier_setenabled) orig_courier_setenabled(self, _cmd, en); }
+static void (*orig_addconn)(id, SEL, id, id, id);
+static void hook_addconn(id self, SEL _cmd, id conn, id user, id dep) { akd_log("APSCourier addConnection:forUser:dependencies: called conn=%p", conn); if (orig_addconn) orig_addconn(self, _cmd, conn, user, dep); }
+
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -928,6 +948,21 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
         dump_types("APSDaemon");
         dump_types("APSCourier");
         dump_types("APSConnectionServer");
+        {
+            Class cd = objc_getClass("APSDaemon");
+            if (cd) {
+                hook_method(cd, "_systemIsReady", (IMP)hook_sysready, (IMP *)&orig_sysready);
+                hook_method(cd, "receivedClientConnection", (IMP)hook_received_client, (IMP *)&orig_received_client);
+                hook_method(cd, "_enableAllCouriers", (IMP)hook_enable_all, (IMP *)&orig_enable_all);
+                hook_method(cd, "requestCourierConnections", (IMP)hook_req_conns, (IMP *)&orig_req_conns);
+                hook_method(cd, "createCourierForEnvironment:", (IMP)hook_create_courier, (IMP *)&orig_create_courier);
+            }
+            Class cc = objc_getClass("APSCourier");
+            if (cc) {
+                hook_method(cc, "setEnabled:", (IMP)hook_courier_setenabled, (IMP *)&orig_courier_setenabled);
+                hook_method(cc, "addConnection:forUser:dependencies:", (IMP)hook_addconn, (IMP *)&orig_addconn);
+            }
+        }
         Class c1 = objc_getClass("APSMultiClientIdentityProvider");
         if (c1) hook_method(c1, "fetchClientIdentityWithReason:hasExistingToken:completionHandler:",
                             (IMP)hook_fetch_ci, (IMP *)&orig_fetch_ci);
