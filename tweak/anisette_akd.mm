@@ -195,6 +195,43 @@ static void hook_method(Class cls, const char *selname, IMP repl, IMP *orig) {
 
 
 
+
+static id (*orig_svc_data_dev)(id, SEL, id, BOOL);
+static id hook_svc_data_dev(id self, SEL _cmd, id device, BOOL prov) {
+    akd_log("hook_svc_data_dev called prov=%d", (int)prov);
+    id data = anisette_from_local();
+    if (data) return data;
+    if (orig_svc_data_dev) return orig_svc_data_dev(self, _cmd, device, prov);
+    return nil;
+}
+
+static void (*orig_svc_fetch_dev_u)(id, SEL, BOOL, id, void (^)(id, NSError *));
+static void hook_svc_fetch_dev_u(id self, SEL _cmd, BOOL prov, id device, void (^completion)(id, NSError *)) {
+    akd_log("hook_svc_fetch_dev_u called completion=%p", completion);
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(data, nil); return; }
+            if (orig_svc_fetch_dev_u) orig_svc_fetch_dev_u(self, _cmd, prov, device, completion);
+            else completion(nil, nil);
+        });
+        return;
+    }
+    if (orig_svc_fetch_dev_u) orig_svc_fetch_dev_u(self, _cmd, prov, device, completion);
+}
+
+static void (*orig_svc_gen_headers)(id, SEL, id, id, id);
+static void hook_svc_gen_headers(id self, SEL _cmd, id req, id ctx, id completion) {
+    akd_log("hook_svc_gen_headers called");
+    if (orig_svc_gen_headers) orig_svc_gen_headers(self, _cmd, req, ctx, completion);
+}
+
+static void (*orig_svc_absinthe)(id, SEL, id, id);
+static void hook_svc_absinthe(id self, SEL _cmd, id data, id completion) {
+    akd_log("hook_svc_absinthe called");
+    if (orig_svc_absinthe) orig_svc_absinthe(self, _cmd, data, completion);
+}
+
 static id (*orig_apc_data_err)(id, SEL, NSError **);
 static id hook_apc_data_err(id self, SEL _cmd, NSError **error) {
     akd_log("hook_apc_data_err called");
@@ -269,6 +306,14 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
                     (IMP)hook_svc_fetch_dev, (IMP *)&orig_svc_fetch_dev);
         hook_method(cls, "provisionAnisetteForDevice:completion:",
                     (IMP)hook_svc_prov_dev, (IMP *)&orig_svc_prov_dev);
+        hook_method(cls, "anisetteDataForDevice:provisionIfNecessary:",
+                    (IMP)hook_svc_data_dev, (IMP *)&orig_svc_data_dev);
+        hook_method(cls, "_fetchAnisetteDataAndProvisionIfNecessary:device:completion:",
+                    (IMP)hook_svc_fetch_dev_u, (IMP *)&orig_svc_fetch_dev_u);
+        hook_method(cls, "generateHeadersForRequest:withContext:completion:",
+                    (IMP)hook_svc_gen_headers, (IMP *)&orig_svc_gen_headers);
+        hook_method(cls, "absintheSignatureForData:completion:",
+                    (IMP)hook_svc_absinthe, (IMP *)&orig_svc_absinthe);
     } else {
         akd_log("no AKAnisetteProvisioningService");
     }
