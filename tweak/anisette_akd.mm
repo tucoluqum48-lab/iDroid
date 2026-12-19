@@ -238,6 +238,44 @@ static void hook_anisette_service_class(const char *nm) {
 }
 
 
+
+// 其余 service 方法的 log-only hook
+static void (*orig_svc_legacy_dev)(id, SEL, id, id, id);
+static void hook_svc_legacy_dev(id self, SEL _cmd, id dsid, id device, id completion) {
+    akd_log("svc legacyAnisetteDataForDSID:device:completion: called");
+    if (orig_svc_legacy_dev) orig_svc_legacy_dev(self, _cmd, dsid, device, completion);
+}
+static void (*orig_svc_sync_dev)(id, SEL, id, id, id);
+static void hook_svc_sync_dev(id self, SEL _cmd, id sim, id device, id completion) {
+    akd_log("svc syncAnisetteWithSIMData:device:completion: called");
+    if (orig_svc_sync_dev) orig_svc_sync_dev(self, _cmd, sim, device, completion);
+}
+static void (*orig_svc_erase_dev)(id, SEL, id, id);
+static void hook_svc_erase_dev(id self, SEL _cmd, id device, id completion) {
+    akd_log("svc eraseAnisetteForDevice:completion: called");
+    if (orig_svc_erase_dev) orig_svc_erase_dev(self, _cmd, device, completion);
+}
+static void (*orig_svc_att_data)(id, SEL, id, id);
+static void hook_svc_att_data(id self, SEL _cmd, id data, id completion) {
+    akd_log("svc attestationDataForRequestData:completion: called");
+    if (orig_svc_att_data) orig_svc_att_data(self, _cmd, data, completion);
+}
+static void (*orig_svc_signed_headers)(id, SEL, id);
+static void hook_svc_signed_headers(id self, SEL _cmd, id completion) {
+    akd_log("svc fetchSignedDeviceInfoHeadersWithCompletion: called");
+    if (orig_svc_signed_headers) orig_svc_signed_headers(self, _cmd, completion);
+}
+static void (*orig_svc_reset_id)(id, SEL, id);
+static void hook_svc_reset_id(id self, SEL _cmd, id completion) {
+    akd_log("svc resetDeviceIdentityWithCompletion: called");
+    if (orig_svc_reset_id) orig_svc_reset_id(self, _cmd, completion);
+}
+static void (*orig_svc_set_time)(id, SEL, id, id);
+static void hook_svc_set_time(id self, SEL _cmd, id t, id completion) {
+    akd_log("svc setTimeAdjustmentWithServerTime:completion: called");
+    if (orig_svc_set_time) orig_svc_set_time(self, _cmd, t, completion);
+}
+
 static void (*orig_auth_ctx)(id, SEL, id, id);
 static void hook_auth_ctx(id self, SEL _cmd, id ctx, id completion) {
     NSString *desc = ctx ? [ctx description] : nil;
@@ -419,6 +457,20 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
                     (IMP)hook_svc_gen_headers, (IMP *)&orig_svc_gen_headers);
         hook_method(cls, "absintheSignatureForData:completion:",
                     (IMP)hook_svc_absinthe, (IMP *)&orig_svc_absinthe);
+        hook_method(cls, "legacyAnisetteDataForDSID:device:completion:",
+                    (IMP)hook_svc_legacy_dev, (IMP *)&orig_svc_legacy_dev);
+        hook_method(cls, "syncAnisetteWithSIMData:device:completion:",
+                    (IMP)hook_svc_sync_dev, (IMP *)&orig_svc_sync_dev);
+        hook_method(cls, "eraseAnisetteForDevice:completion:",
+                    (IMP)hook_svc_erase_dev, (IMP *)&orig_svc_erase_dev);
+        hook_method(cls, "attestationDataForRequestData:completion:",
+                    (IMP)hook_svc_att_data, (IMP *)&orig_svc_att_data);
+        hook_method(cls, "fetchSignedDeviceInfoHeadersWithCompletion:",
+                    (IMP)hook_svc_signed_headers, (IMP *)&orig_svc_signed_headers);
+        hook_method(cls, "resetDeviceIdentityWithCompletion:",
+                    (IMP)hook_svc_reset_id, (IMP *)&orig_svc_reset_id);
+        hook_method(cls, "setTimeAdjustmentWithServerTime:completion:",
+                    (IMP)hook_svc_set_time, (IMP *)&orig_svc_set_time);
     } else {
         akd_log("no AKAnisetteProvisioningService");
     }
