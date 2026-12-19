@@ -852,6 +852,15 @@ static void hook_connected(id self, SEL _cmd, id conn, id ctx, BOOL packed, BOOL
     if (orig_connected) orig_connected(self, _cmd, conn, ctx, packed, sec, iface);
 }
 
+
+static id (*orig_public_token)(id, SEL);
+static id hook_public_token(id self, SEL _cmd) {
+    id r = orig_public_token ? orig_public_token(self, _cmd) : nil;
+    NSUInteger len = (r && [r respondsToSelector:@selector(length)]) ? [(NSData *)r length] : 0;
+    akd_log("APSConnection publicToken -> %p len=%lu", r, (unsigned long)len);
+    return r;
+}
+
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -882,6 +891,14 @@ static void scan_aps_token_methods(void) {
 __attribute__((constructor)) static void anisette_akd_init(void) {
     const char *pn = getprogname();
     akd_log("ctor: enter prog=%s", pn ? pn : "?");
+    if (pn && strcmp(pn, "akd") == 0) {
+        Class apsc = objc_getClass("APSConnection");
+        akd_log("akd APSConnection=%p", apsc);
+        if (apsc) {
+            dump_types("APSConnection");
+            hook_method(apsc, "publicToken", (IMP)hook_public_token, (IMP *)&orig_public_token);
+        }
+    }
     if (pn && strcmp(pn, "apsd") == 0) {
         scan_aps_token_methods();
         Class c1 = objc_getClass("APSMultiClientIdentityProvider");
