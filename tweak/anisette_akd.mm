@@ -313,6 +313,61 @@ static void hook_svc_set_time(id self, SEL _cmd, id t, id completion) {
     if (orig_svc_set_time) orig_svc_set_time(self, _cmd, t, completion);
 }
 
+
+// controller 的私有带下划线版本 + 其余 log-only
+static void (*orig_apc_fetch_comp_u)(id, SEL, BOOL, void (^)(id, NSError *));
+static void hook_apc_fetch_comp_u(id self, SEL _cmd, BOOL prov, void (^completion)(id, NSError *)) {
+    akd_log("hook_apc_fetch_comp_u called");
+    if (completion) {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            id data = anisette_from_local();
+            if (data) { completion(data, nil); return; }
+            if (orig_apc_fetch_comp_u) orig_apc_fetch_comp_u(self, _cmd, prov, completion);
+            else completion(nil, nil);
+        });
+        return;
+    }
+    if (orig_apc_fetch_comp_u) orig_apc_fetch_comp_u(self, _cmd, prov, completion);
+}
+static id (*orig_apc_fetch_err_u)(id, SEL, BOOL, NSError **);
+static id hook_apc_fetch_err_u(id self, SEL _cmd, BOOL prov, NSError **error) {
+    akd_log("hook_apc_fetch_err_u called");
+    id data = anisette_from_local();
+    if (data) return data;
+    if (orig_apc_fetch_err_u) return orig_apc_fetch_err_u(self, _cmd, prov, error);
+    return nil;
+}
+static void (*orig_apc_prov_comp)(id, SEL, id);
+static void hook_apc_prov_comp(id self, SEL _cmd, id completion) {
+    akd_log("apc provisionWithCompletion called");
+    if (orig_apc_prov_comp) orig_apc_prov_comp(self, _cmd, completion);
+}
+static void (*orig_apc_sync_comp)(id, SEL, id, id);
+static void hook_apc_sync_comp(id self, SEL _cmd, id sim, id completion) {
+    akd_log("apc syncWithSIMData called");
+    if (orig_apc_sync_comp) orig_apc_sync_comp(self, _cmd, sim, completion);
+}
+static void (*orig_apc_erase_comp)(id, SEL, id);
+static void hook_apc_erase_comp(id self, SEL _cmd, id completion) {
+    akd_log("apc eraseWithCompletion called");
+    if (orig_apc_erase_comp) orig_apc_erase_comp(self, _cmd, completion);
+}
+static void (*orig_apc_att_data)(id, SEL, id, id);
+static void hook_apc_att_data(id self, SEL _cmd, id data, id completion) {
+    akd_log("apc attestationDataForRequestData:completion: called");
+    if (orig_apc_att_data) orig_apc_att_data(self, _cmd, data, completion);
+}
+static void (*orig_apc_reset_id)(id, SEL, id);
+static void hook_apc_reset_id(id self, SEL _cmd, id completion) {
+    akd_log("apc resetDeviceIdentityWithCompletion called");
+    if (orig_apc_reset_id) orig_apc_reset_id(self, _cmd, completion);
+}
+static void (*orig_apc_signed_hdr)(id, SEL, id);
+static void hook_apc_signed_hdr(id self, SEL _cmd, id completion) {
+    akd_log("apc fetchSignedDeviceInfoHeadersWithCompletion called");
+    if (orig_apc_signed_hdr) orig_apc_signed_hdr(self, _cmd, completion);
+}
+
 static void (*orig_auth_ctx)(id, SEL, id, id);
 static void hook_auth_ctx(id self, SEL _cmd, id ctx, id completion) {
     NSString *desc = ctx ? [ctx description] : nil;
@@ -521,6 +576,14 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
         hook_method(ctl, "anisetteDataWithCompletion:", (IMP)hook_apc_data_comp, (IMP *)&orig_apc_data_comp);
         hook_method(ctl, "fetchAnisetteDataAndProvisionIfNecessary:error:", (IMP)hook_apc_fetch_err, (IMP *)&orig_apc_fetch_err);
         hook_method(ctl, "fetchAnisetteDataAndProvisionIfNecessary:withCompletion:", (IMP)hook_apc_fetch_comp, (IMP *)&orig_apc_fetch_comp);
+        hook_method(ctl, "_fetchAnisetteDataAndProvisionIfNecessary:withCompletion:", (IMP)hook_apc_fetch_comp_u, (IMP *)&orig_apc_fetch_comp_u);
+        hook_method(ctl, "_fetchAnisetteDataAndProvisionIfNecessary:error:", (IMP)hook_apc_fetch_err_u, (IMP *)&orig_apc_fetch_err_u);
+        hook_method(ctl, "provisionWithCompletion:", (IMP)hook_apc_prov_comp, (IMP *)&orig_apc_prov_comp);
+        hook_method(ctl, "syncWithSIMData:completion:", (IMP)hook_apc_sync_comp, (IMP *)&orig_apc_sync_comp);
+        hook_method(ctl, "eraseWithCompletion:", (IMP)hook_apc_erase_comp, (IMP *)&orig_apc_erase_comp);
+        hook_method(ctl, "attestationDataForRequestData:completion:", (IMP)hook_apc_att_data, (IMP *)&orig_apc_att_data);
+        hook_method(ctl, "resetDeviceIdentityWithCompletion:", (IMP)hook_apc_reset_id, (IMP *)&orig_apc_reset_id);
+        hook_method(ctl, "fetchSignedDeviceInfoHeadersWithCompletion:", (IMP)hook_apc_signed_hdr, (IMP *)&orig_apc_signed_hdr);
     } else {
         akd_log("no AKAnisetteProvisioningController");
     }
