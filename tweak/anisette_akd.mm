@@ -836,9 +836,15 @@ static void hook_rcin(id self, SEL _cmd) {
 }
 static BOOL (*orig_connstream)(id, SEL, long long);
 static BOOL hook_connstream(id self, SEL _cmd, long long pref) {
-    akd_log("aps _connectStreamWithInterfacePreference called pref=%lld", pref);
-    if (orig_connstream) return orig_connstream(self, _cmd, pref);
-    return NO;
+    BOOL r = orig_connstream ? orig_connstream(self, _cmd, pref) : NO;
+    akd_log("aps _connectStreamWithInterfacePreference pref=%lld -> %d", pref, (int)r);
+    return r;
+}
+static BOOL (*orig_shouldconn)(id, SEL, long long);
+static BOOL hook_shouldconn(id self, SEL _cmd, long long iface) {
+    BOOL r = orig_shouldconn ? orig_shouldconn(self, _cmd, iface) : NO;
+    akd_log("APSCourierConnection shouldConnectOnInterface iface=%lld -> %d", iface, (int)r);
+    return r;
 }
 static void (*orig_connfail)(id, SEL, long long, BOOL, unsigned int, id);
 static void hook_connfail(id self, SEL _cmd, long long iface, BOOL force, unsigned int reason, id err) {
@@ -1030,6 +1036,7 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
             if (ac) {
                 hook_method(ac, "connectToEnvironment:onInterface:allowedInterfaceConstraint:useAlternatePort:keepAliveProxyMode:offloadInfo:",
                             (IMP)hook_cce, (IMP *)&orig_cce);
+                hook_method(ac, "shouldConnectOnInterface:", (IMP)hook_shouldconn, (IMP *)&orig_shouldconn);
             }
             Class nw = objc_getClass("APSNWTCPStream");
             if (nw) {
