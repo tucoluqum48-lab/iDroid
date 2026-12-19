@@ -820,6 +820,14 @@ static void scan_age_classes(void) {
 }
 
 
+
+static void (*orig_fetch_ci)(id, SEL, unsigned long long, BOOL, id);
+static void hook_fetch_ci(id self, SEL _cmd, unsigned long long reason, BOOL hasEx, id completion) {
+    const char *cn = object_getClassName(self);
+    akd_log("fetchClientIdentity called %s reason=%llu hasExisting=%d completion=%p", cn ? cn : "?", reason, (int)hasEx, completion);
+    if (orig_fetch_ci) orig_fetch_ci(self, _cmd, reason, hasEx, completion);
+}
+
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -850,7 +858,14 @@ static void scan_aps_token_methods(void) {
 __attribute__((constructor)) static void anisette_akd_init(void) {
     const char *pn = getprogname();
     akd_log("ctor: enter prog=%s", pn ? pn : "?");
-    if (pn && strcmp(pn, "apsd") == 0) scan_aps_token_methods();
+    if (pn && strcmp(pn, "apsd") == 0) {
+        scan_aps_token_methods();
+        Class c1 = objc_getClass("APSMultiClientIdentityProvider");
+        if (c1) hook_method(c1, "fetchClientIdentityWithReason:hasExistingToken:completionHandler:",
+                            (IMP)hook_fetch_ci, (IMP *)&orig_fetch_ci);
+        Class c2 = objc_getClass("APSCourierConnectionManager");
+        if (c2) akd_log("APSCourierConnectionManager found: %p", c2);
+    }
     list_anisette_classes();
     scan_age_classes();
     Class aias = objc_getClass("AIASSession");
