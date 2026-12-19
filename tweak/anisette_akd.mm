@@ -1017,6 +1017,7 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
     if (pn && strcmp(pn, "apsd") == 0) {
         scan_aps_token_methods();
         list_aps_class_names();
+        dump_types("APSCourierConnectionManager");
         dump_types("APSDaemon");
         dump_types("APSCourier");
         dump_types("APSConnectionServer");
