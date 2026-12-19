@@ -828,6 +828,30 @@ static void hook_fetch_ci(id self, SEL _cmd, unsigned long long reason, BOOL has
     if (orig_fetch_ci) orig_fetch_ci(self, _cmd, reason, hasEx, completion);
 }
 
+
+static void (*orig_rcin)(id, SEL);
+static void hook_rcin(id self, SEL _cmd) {
+    akd_log("aps requestConnectionIfNeeded called");
+    if (orig_rcin) orig_rcin(self, _cmd);
+}
+static BOOL (*orig_connstream)(id, SEL, long long);
+static BOOL hook_connstream(id self, SEL _cmd, long long pref) {
+    akd_log("aps _connectStreamWithInterfacePreference called pref=%lld", pref);
+    if (orig_connstream) return orig_connstream(self, _cmd, pref);
+    return NO;
+}
+static void (*orig_connfail)(id, SEL, long long, BOOL, unsigned int, id);
+static void hook_connfail(id self, SEL _cmd, long long iface, BOOL force, unsigned int reason, id err) {
+    NSString *es = err ? [err description] : nil;
+    akd_log("aps conn failure iface=%lld force=%d reason=%u err=%s", iface, (int)force, reason, es ? [es UTF8String] : "(nil)");
+    if (orig_connfail) orig_connfail(self, _cmd, iface, force, reason, err);
+}
+static void (*orig_connected)(id, SEL, id, id, BOOL, BOOL, long long);
+static void hook_connected(id self, SEL _cmd, id conn, id ctx, BOOL packed, BOOL sec, long long iface) {
+    akd_log("aps courierConnectionHasConnected conn=%p iface=%lld", conn, iface);
+    if (orig_connected) orig_connected(self, _cmd, conn, ctx, packed, sec, iface);
+}
+
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -864,7 +888,13 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
         if (c1) hook_method(c1, "fetchClientIdentityWithReason:hasExistingToken:completionHandler:",
                             (IMP)hook_fetch_ci, (IMP *)&orig_fetch_ci);
         Class c2 = objc_getClass("APSCourierConnectionManager");
-        if (c2) akd_log("APSCourierConnectionManager found: %p", c2);
+        if (c2) {
+            akd_log("APSCourierConnectionManager found: %p", c2);
+            hook_method(c2, "requestConnectionIfNeeded", (IMP)hook_rcin, (IMP *)&orig_rcin);
+            hook_method(c2, "_connectStreamWithInterfacePreference:", (IMP)hook_connstream, (IMP *)&orig_connstream);
+            hook_method(c2, "_handleConnectionFailureOnInterface:forceDelayedReconnect:withReason:error:", (IMP)hook_connfail, (IMP *)&orig_connfail);
+            hook_method(c2, "courierConnectionHasConnected:context:enabledPackedFormat:secureHandshakeEnabled:onInterface:", (IMP)hook_connected, (IMP *)&orig_connected);
+        }
     }
     list_anisette_classes();
     scan_age_classes();
