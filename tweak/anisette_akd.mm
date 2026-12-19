@@ -836,7 +836,7 @@ static void scan_aps_token_methods(void) {
         for (unsigned int j = 0; j < cnt; j++) {
             const char *sn = sel_getName(method_getName(ms[j]));
             if (sn && (strstr(sn, "oken") || strstr(sn, "Token") || strstr(sn, "onnect"))) {
-                akd_log("apsmeth %s %s", cn, sn);
+                akd_log("apsmeth %s %s %s", cn, sn, method_getTypeEncoding(ms[j]));
                 hits++;
             }
         }
