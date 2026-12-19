@@ -342,6 +342,10 @@ jobs:
           if [ -n "$KEYSTORE" ]; then
             echo "$KEYSTORE" | base64 --decode > build/debug.keystore
             echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ -f .github/idroid-signing/debug.keystore.b64 ]; then
+            base64 --decode .github/idroid-signing/debug.keystore.b64 > build/debug.keystore
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::signed with the fork's fixed key (.github/idroid-signing/debug.keystore.b64)"
           elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             echo "::error::a release needs the project's key (secret ANDROID_KEYSTORE)"; exit 1
           else
