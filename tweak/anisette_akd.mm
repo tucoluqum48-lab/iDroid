@@ -653,6 +653,37 @@ static void list_anisette_classes(void) {
 }
 
 
+
+static id (*orig_nsurl_dt_req_comp)(id, SEL, id, id);
+static id hook_nsurl_dt_req_comp(id self, SEL _cmd, id req, id completion) {
+    NSString *us = nil; NSData *bd = nil;
+    if (req) {
+        us = [(NSURLRequest *)req URL].absoluteString;
+        bd = [(NSURLRequest *)req HTTPBody];
+    }
+    const char *body = bd ? (const char *)[bd bytes] : NULL;
+    NSUInteger blen = bd ? [bd length] : 0;
+    akd_log("NSURLSession req url=%s blen=%lu body=%.*s", us ? [us UTF8String] : "(nil)",
+            (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "");
+    if (orig_nsurl_dt_req_comp) return orig_nsurl_dt_req_comp(self, _cmd, req, completion);
+    return nil;
+}
+
+static id (*orig_nsurl_dt_req)(id, SEL, id);
+static id hook_nsurl_dt_req(id self, SEL _cmd, id req) {
+    NSString *us = nil; NSData *bd = nil;
+    if (req) {
+        us = [(NSURLRequest *)req URL].absoluteString;
+        bd = [(NSURLRequest *)req HTTPBody];
+    }
+    const char *body = bd ? (const char *)[bd bytes] : NULL;
+    NSUInteger blen = bd ? [bd length] : 0;
+    akd_log("NSURLSession req(2) url=%s blen=%lu body=%.*s", us ? [us UTF8String] : "(nil)",
+            (unsigned long)blen, (int)(blen > 600 ? 600 : blen), body ? body : "");
+    if (orig_nsurl_dt_req) return orig_nsurl_dt_req(self, _cmd, req);
+    return nil;
+}
+
 static void scan_age_classes(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -682,6 +713,11 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
         hook_method(aias, "URLSession:dataTask:didReceiveData:", (IMP)hook_aia_didrecv, (IMP *)&orig_aia_didrecv);
     }
     if (objc_getClass("AIASRequest")) dump_types("AIASRequest");
+    Class nsu = objc_getClass("NSURLSession");
+    if (nsu) {
+        hook_method(nsu, "dataTaskWithRequest:completionHandler:", (IMP)hook_nsurl_dt_req_comp, (IMP *)&orig_nsurl_dt_req_comp);
+        hook_method(nsu, "dataTaskWithRequest:", (IMP)hook_nsurl_dt_req, (IMP *)&orig_nsurl_dt_req);
+    }
     dump_types("AKNativeAnisetteService");
     dump_types("AKClientAnisetteService");
     dump_types("AKPeerIDSAnisetteService");
