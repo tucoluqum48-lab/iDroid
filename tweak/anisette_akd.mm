@@ -436,7 +436,8 @@ static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci
     akd_log("AIASSession req url=%s\n  data=%s\n  hdrs=%s\n  clientInfo=%s", us ? [us UTF8String] : "(nil)", ds ? [ds UTF8String] : "(nil)", hs ? [hs UTF8String] : "(nil)", ci ? [[ci description] UTF8String] : "(nil)");
 
     id effData = data, effCi = ci, effHdrs = hdrs;
-    if (us && [us containsString:@"gsa.apple.com"]) {
+    const char *us_c = us ? [us UTF8String] : NULL;
+    if (us_c && strstr(us_c, "gsa.apple.com")) {
         size_t jlen = 0;
         char *json = http_get("/", &jlen);
         if (json) {
@@ -446,20 +447,23 @@ static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci
                 NSString *ci_s = [NSString stringWithUTF8String:ci_c];
                 NSString *did_s = [NSString stringWithUTF8String:did_c];
                 effCi = ci_s;
+                NSString *k_ci = [NSString stringWithUTF8String:"X-MMe-Client-Info"];
+                NSString *k_did = [NSString stringWithUTF8String:"X-Mme-Device-Id"];
+                NSString *k_cpd = [NSString stringWithUTF8String:"cpd"];
                 NSMutableDictionary *mh = hdrs && [hdrs isKindOfClass:[NSDictionary class]]
                     ? [hdrs mutableCopy] : [NSMutableDictionary dictionary];
-                set_ci(mh, @"X-MMe-Client-Info", ci_s);
-                set_ci(mh, @"X-Mme-Device-Id", did_s);
+                set_ci(mh, k_ci, ci_s);
+                set_ci(mh, k_did, did_s);
                 effHdrs = mh;
                 if (data && [data isKindOfClass:[NSDictionary class]]) {
                     NSDictionary *dd = (NSDictionary *)data;
-                    id cpd = dd[@"cpd"];
+                    id cpd = [dd objectForKey:k_cpd];
                     if (cpd && [cpd isKindOfClass:[NSDictionary class]]) {
                         NSMutableDictionary *md = [dd mutableCopy];
                         NSMutableDictionary *mc = [(NSDictionary *)cpd mutableCopy];
-                        set_ci(mc, @"X-Mme-Device-Id", did_s);
-                        set_ci(mc, @"X-MMe-Client-Info", ci_s);
-                        md[@"cpd"] = mc;
+                        set_ci(mc, k_did, did_s);
+                        set_ci(mc, k_ci, ci_s);
+                        [md setObject:mc forKey:k_cpd];
                         effData = md;
                     }
                 }
