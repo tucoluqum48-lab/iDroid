@@ -904,6 +904,35 @@ static void hook_courier_setenabled(id self, SEL _cmd, BOOL en) { akd_log("APSCo
 static void (*orig_addconn)(id, SEL, id, id, id);
 static void hook_addconn(id self, SEL _cmd, id conn, id user, id dep) { akd_log("APSCourier addConnection:forUser:dependencies: called conn=%p", conn); if (orig_addconn) orig_addconn(self, _cmd, conn, user, dep); }
 
+
+static void (*orig_shouldconnect)(id, SEL, id, id);
+static void hook_shouldconnect(id self, SEL _cmd, id mgr, id block) {
+    akd_log("APSCourier courierConnectionManager:shouldConnectBlock: called");
+    if (orig_shouldconnect) orig_shouldconnect(self, _cmd, mgr, block);
+}
+static void (*orig_hasreason)(id, SEL, id, BOOL);
+static void hook_hasreason(id self, SEL _cmd, id uc, BOOL reason) {
+    akd_log("APSCourier userCourier:hasReasonToConnectChangedTo: %d", (int)reason);
+    if (orig_hasreason) orig_hasreason(self, _cmd, uc, reason);
+}
+static BOOL (*orig_canconnect)(id, SEL);
+static BOOL hook_canconnect(id self, SEL _cmd) {
+    BOOL r = orig_canconnect ? orig_canconnect(self, _cmd) : NO;
+    akd_log("APSCourier courierConnectionManagerClientsCanConnectRightNow -> %d", (int)r);
+    return r;
+}
+static BOOL (*orig_isidle)(id, SEL);
+static BOOL hook_isidle(id self, SEL _cmd) {
+    BOOL r = orig_isidle ? orig_isidle(self, _cmd) : NO;
+    akd_log("APSCourier isIdle -> %d", (int)r);
+    return r;
+}
+static void (*orig_setupforuser)(id, SEL, id, id);
+static void hook_setupforuser(id self, SEL _cmd, id user, id dep) {
+    akd_log("APSCourier setupForUser:dependencies: called");
+    if (orig_setupforuser) orig_setupforuser(self, _cmd, user, dep);
+}
+
 static void scan_aps_token_methods(void) {
     int n = objc_getClassList(NULL, 0);
     if (n <= 0) return;
@@ -961,6 +990,11 @@ __attribute__((constructor)) static void anisette_akd_init(void) {
             if (cc) {
                 hook_method(cc, "setEnabled:", (IMP)hook_courier_setenabled, (IMP *)&orig_courier_setenabled);
                 hook_method(cc, "addConnection:forUser:dependencies:", (IMP)hook_addconn, (IMP *)&orig_addconn);
+                hook_method(cc, "courierConnectionManager:shouldConnectBlock:", (IMP)hook_shouldconnect, (IMP *)&orig_shouldconnect);
+                hook_method(cc, "userCourier:hasReasonToConnectChangedTo:", (IMP)hook_hasreason, (IMP *)&orig_hasreason);
+                hook_method(cc, "courierConnectionManagerClientsCanConnectRightNow", (IMP)hook_canconnect, (IMP *)&orig_canconnect);
+                hook_method(cc, "isIdle", (IMP)hook_isidle, (IMP *)&orig_isidle);
+                hook_method(cc, "setupForUser:dependencies:", (IMP)hook_setupforuser, (IMP *)&orig_setupforuser);
             }
         }
         Class c1 = objc_getClass("APSMultiClientIdentityProvider");
