@@ -292,8 +292,24 @@ static void dump_types(const char *cname) {
     if (ms) free(ms);
 }
 
+
+static void list_anisette_classes(void) {
+    int n = objc_getClassList(NULL, 0);
+    if (n <= 0) { akd_log("objc_getClassList 0"); return; }
+    Class *buf = (Class *)malloc(sizeof(Class) * (size_t)n);
+    if (!buf) return;
+    int m = objc_getClassList(buf, n);
+    akd_log("class list: %d classes", m);
+    for (int i = 0; i < m; i++) {
+        const char *nm = class_getName(buf[i]);
+        if (nm && (strstr(nm, "Anisette") || strstr(nm, "anisette"))) akd_log("class: %s", nm);
+    }
+    free(buf);
+}
+
 __attribute__((constructor)) static void anisette_akd_init(void) {
     akd_log("ctor: enter prog=%s", getprogname() ? getprogname() : "?");
+    list_anisette_classes();
     Class cls = objc_getClass("AKAnisetteProvisioningService");
     akd_log("cls AKAnisetteProvisioningService=%p", cls);
     if (cls) {
