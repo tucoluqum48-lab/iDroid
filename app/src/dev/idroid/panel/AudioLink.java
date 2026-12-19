@@ -54,6 +54,36 @@ final class AudioLink {
     private volatile int latencyMs;
 
     /**
+     * The process-wide speaker reader. iOS keeps running in the background under
+     * BackgroundService, so its audio link must outlive this Activity's onStop/onStart:
+     * AudioLink used to be made and stopped with the Activity, and the guest then played
+     * into a closed pipe (no sound after the screen locked or another app was opened).
+     * obtain() hands back the live reader for the same socket path; stopLive() is called
+     * only when the guest system actually ends.
+     */
+    private static AudioLink live;
+    private static File livePath;
+
+    static synchronized AudioLink obtain(File path) {
+        if (live != null && (!live.running || !live.started)) live = null;
+        if (live != null && path != null && !path.equals(livePath)) {
+            live.stop();
+            live = null;
+        }
+        if (live == null) {
+            live = new AudioLink();
+            livePath = path;
+        }
+        return live;
+    }
+
+    static synchronized void stopLive() {
+        if (live != null) live.stop();
+        live = null;
+        livePath = null;
+    }
+
+    /**
      * Current end-to-end speaker output latency in milliseconds while audio is actively playing,
      * or 0 while silent. Used by HapticLink to keep concurrent haptics aligned with sound.
      */

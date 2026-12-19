@@ -320,6 +320,7 @@ public final class MainActivity extends Activity {
         // Power Off in iOS: the system is off, and so is this window (the next start boots it).
         // Restart: it boots again, and the activity is made again for the new system's links.
         end = restart -> {
+            AudioLink.stopLive();
             if (!restart) {
                 runOnUiThread(this::finishAndRemoveTask);
                 return;
@@ -1064,7 +1065,7 @@ public final class MainActivity extends Activity {
         // PanelLink's connect handshake never sends its default (ring=true) ahead
         // of the actual Android ringer mode (#1103).
         startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
-        final AudioLink startSound = new AudioLink();
+        final AudioLink startSound = AudioLink.obtain(AudioLink.socketPath(app));
         sound = startSound;
         syncMacDisplay();
         if (!watch && !mac) {
@@ -1382,7 +1383,9 @@ public final class MainActivity extends Activity {
             inputFocus(false);
         }
         if (volume != null) volume.stop();
-        if (sound != null) sound.stop();
+        // The audio link is process-wide (AudioLink.obtain) and outlives this Activity:
+        // the guest keeps running in the background, so its sound keeps playing after the
+        // screen locks. It is stopped when the guest system ends.
         link.stop();
         if (homeReady != null) homeReady.stop();
         if (macExternal != null) macExternal.stop();
