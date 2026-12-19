@@ -446,6 +446,14 @@ static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci
             if (ci_c && did_c) {
                 NSString *ci_s = [NSString stringWithUTF8String:ci_c];
                 NSString *did_s = [NSString stringWithUTF8String:did_c];
+                char *md_c = json_get(json, "X-Apple-I-MD");
+                char *mdm_c = json_get(json, "X-Apple-I-MD-M");
+                char *lu_c = json_get(json, "X-Apple-I-MD-LU");
+                char *ri_c = json_get(json, "X-Apple-I-MD-RINFO");
+                NSString *md_s = md_c ? [NSString stringWithUTF8String:md_c] : nil;
+                NSString *mdm_s = mdm_c ? [NSString stringWithUTF8String:mdm_c] : nil;
+                NSString *lu_s = lu_c ? [NSString stringWithUTF8String:lu_c] : nil;
+                NSNumber *ri_n = [NSNumber numberWithUnsignedLongLong:(ri_c ? strtoull(ri_c, NULL, 10) : 0ULL)];
                 effCi = ci_s;
                 NSString *k_ci = [NSString stringWithUTF8String:"X-MMe-Client-Info"];
                 NSString *k_did = [NSString stringWithUTF8String:"X-Mme-Device-Id"];
@@ -454,6 +462,10 @@ static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci
                     ? [hdrs mutableCopy] : [NSMutableDictionary dictionary];
                 set_ci(mh, k_ci, ci_s);
                 set_ci(mh, k_did, did_s);
+                if (md_s) set_ci(mh, [NSString stringWithUTF8String:"X-Apple-I-MD"], md_s);
+                if (mdm_s) set_ci(mh, [NSString stringWithUTF8String:"X-Apple-I-MD-M"], mdm_s);
+                if (lu_s) set_ci(mh, [NSString stringWithUTF8String:"X-Apple-I-MD-LU"], lu_s);
+                if (ri_c) set_ci(mh, [NSString stringWithUTF8String:"X-Apple-I-MD-RINFO"], ri_n);
                 effHdrs = mh;
                 if (data && [data isKindOfClass:[NSDictionary class]]) {
                     NSDictionary *dd = (NSDictionary *)data;
@@ -463,11 +475,16 @@ static id hook_aia_req(id self, SEL _cmd, id url, id data, id ci, id pci, id cci
                         NSMutableDictionary *mc = [(NSDictionary *)cpd mutableCopy];
                         set_ci(mc, k_did, did_s);
                         set_ci(mc, k_ci, ci_s);
+                        if (md_s) set_ci(mc, [NSString stringWithUTF8String:"X-Apple-I-MD"], md_s);
+                        if (mdm_s) set_ci(mc, [NSString stringWithUTF8String:"X-Apple-I-MD-M"], mdm_s);
+                        if (lu_s) set_ci(mc, [NSString stringWithUTF8String:"X-Apple-I-MD-LU"], lu_s);
+                        if (ri_c) set_ci(mc, [NSString stringWithUTF8String:"X-Apple-I-MD-RINFO"], ri_n);
                         [md setObject:mc forKey:k_cpd];
                         effData = md;
                     }
                 }
                 akd_log("AIA aligned gsa identity ci=%s did=%s", ci_c, did_c);
+                free(md_c); free(mdm_c); free(lu_c); free(ri_c);
             }
             free(ci_c); free(did_c); free(json);
         }
