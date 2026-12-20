@@ -4,6 +4,7 @@
 // SIGSYS handler re-issues them through non-trapped syscalls (openat2/readv)
 // and rewrites the text for /proc/self/io and /proc/1/.../status.
 
+#include <sys/types.h>
 #include <zygisk.hpp>
 #include <android/log.h>
 #include <cstdint>
@@ -146,7 +147,7 @@ static void rewrite_tracerpid(char *buf, size_t len) {
 static void sigsys_handler(int sig, siginfo_t *info, void *ucv) {
     (void)sig;
     ucontext_t *uc = (ucontext_t *)ucv;
-    uint64_t *r = uc->uc_mcontext.regs;
+    __u64 *r = uc->uc_mcontext.regs;
     long nr = info->si_syscall;
     if (nr == __NR_openat) {
         int dirfd = (int)r[0];
