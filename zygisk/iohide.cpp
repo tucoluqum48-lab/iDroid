@@ -214,7 +214,10 @@ static void install_filter(void) {
 /* ---- Zygisk module ---- */
 class IoHide : public zygisk::ModuleBase {
 public:
-    void onLoad(zygisk::Api *api, JNIEnv *env) override { this->api = api; this->env = env; }
+    void onLoad(zygisk::Api *api, JNIEnv *env) override {
+        this->api = api; this->env = env;
+        LOG("onLoad api=%p env=%p", (void *)api, (void *)env);
+    }
 
     void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
         target = false;
@@ -222,6 +225,7 @@ public:
         if (name) {
             if (has_sub(name, "chunqiu") || has_sub(name, "duckdetector") || has_sub(name, "maple"))
                 target = true;
+            LOG("pre name=%s target=%d", name, (int)target);
             env->ReleaseStringUTFChars(args->nice_name, name);
         }
     }
