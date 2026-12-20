@@ -1,5 +1,8 @@
 name: zygisk-iohide
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [zhide]
 jobs:
   build:
     runs-on: ubuntu-24.04
