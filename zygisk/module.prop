@@ -1,0 +1,6 @@
+id=iohide_zygisk
+name=iohide (Zygisk)
+version=v1.0.0
+versionCode=1
+author=tucoluqum48-lab
+description=Zygisk port of iohide: fake /proc/self/io (baseline+delta) and init TracerPid for detector processes (chunqiu / duck / maple)

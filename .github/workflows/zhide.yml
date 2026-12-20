@@ -1,0 +1,25 @@
+name: zygisk-iohide
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          [ -d "$NDK" ] || yes | "$SDKMANAGER" "ndk;29.0.14206865" >/dev/null
+          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
+      - name: build
+        run: |
+          CC="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
+          mkdir -p out/zygisk
+          $CC -shared -fPIC -O2 -s -std=c++17 -static-libstdc++ -Izygisk -o out/zygisk/arm64-v8a.so zygisk/iohide.cpp
+          ls -l out/zygisk/arm64-v8a.so
+          cp zygisk/module.prop out/module.prop
+          cd out && zip -r ../zygisk-iohide.zip .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zygisk-iohide
+          path: zygisk-iohide.zip
