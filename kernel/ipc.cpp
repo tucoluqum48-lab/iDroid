@@ -70,8 +70,8 @@ struct Msg {
   uint32_t ndesc;
   uint64_t io_notifier;  // the weak notifier reference carried by an IOKit callback
   uint8_t dest_right, reply_right, voucher_right;
-  bool starts_io_interest;  // the first descriptor owns the registration right
-  bool from_kernel;         // the kernel sent it: XNU's kernel security and audit tokens
+  bool starts_io_interest : 1;  // the first descriptor owns the registration right
+  bool from_kernel : 1;         // the kernel sent it: XNU's kernel security and audit tokens
   uint32_t body_len;
   Desc* descs;
   int32_t sender_pid;
@@ -1939,6 +1939,7 @@ uint64_t finish_copyout_msg(Msg* m, const CopyoutMeta& meta, uint8_t* out, uint6
     }
   }
   if (m->body_len && idroid_guest_write(p, m->body_ptr(), m->body_len) != 0) return fail();
+  uint8_t tr[68];
   uint32_t tsize = trailer_size(options);
   fill_trailer(tr, m, tsize, meta.seqno, meta.context);
   if (tsize && idroid_guest_write(out + meta.size, tr, tsize) != 0) return fail();
