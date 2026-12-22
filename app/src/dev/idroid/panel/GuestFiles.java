@@ -66,6 +66,7 @@ final class GuestFiles {
         if (device == Device.PHONE) MicLink.prepare(c, root.getParentFile());
         copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
+        LockStore.prepareForBoot(c, root);
         // The HEVC encoder of screen mirroring. The cache patch it needs is the phone's (tools/fwprep/cache.go).
         if (device == Device.PHONE)
             copyCached(c, "assets/airplay/", new File(root, "System/Library/VideoEncoders"));
@@ -465,6 +466,7 @@ final class GuestFiles {
             java.util.List<String> command = new java.util.ArrayList<>(
                     java.util.Arrays.asList(fwprep.getPath(), "job", "-root", root.getPath()));
             if (packages) command.add("-packages");
+            command.add("-lockscreen");
             if (islandFill != null) {
                 command.add("-island-fill");
                 command.add(islandFill);
