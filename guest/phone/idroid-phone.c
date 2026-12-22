@@ -570,8 +570,12 @@ static void probe_statusbar(void) {
         const char *mn = p_sel_getName(p_method_getName(ms[i]));
         if (!mn) continue;
         if (!(contains(mn, "ervice") || contains(mn, "tring") || contains(mn, "arrier") || contains(mn, "ignal"))) continue;
-        char lb[200]; unsigned long lu = 0; lb[0] = 0;
+        char lb[400]; unsigned long lu = 0; lb[0] = 0;
         append(lb, sizeof lb, &lu, "probe:   "); append(lb, sizeof lb, &lu, mn);
+        append(lb, sizeof lb, &lu, "  [");
+        const char *te = p_method_getTypeEncoding(ms[i]);
+        append(lb, sizeof lb, &lu, te ? te : "?");
+        append(lb, sizeof lb, &lu, "]");
         log_line(lb);
       }
       free(ms);
