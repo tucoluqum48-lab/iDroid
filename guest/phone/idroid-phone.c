@@ -264,6 +264,16 @@ static void hook_sb_service(id self, SEL cmd, id str) {
   if (o) ((void (*)(id, SEL, id))o)(self, cmd, ns_string(g_carrier_name));
 }
 
+static unsigned char hook_sb_update(id self, SEL cmd, int contentType, id service, id crossfade,
+    double maxWidth, int actions) {
+  (void)service; (void)crossfade;
+  refresh_carrier_name();
+  IMP o = orig_find(self, cmd);
+  if (o) return ((unsigned char (*)(id, SEL, int, id, id, double, int))o)(
+      self, cmd, contentType, ns_string(g_carrier_name), ns_string(g_carrier_name), maxWidth, actions);
+  return 0;
+}
+
 // ---- dial out ----
 static void send_number(const char *raw) {
   if (!raw || !*raw) return;
@@ -597,6 +607,7 @@ static void arm_telephony(void) {
   for (int i = 0; caps[i]; i++) n += swizzle_class("TUCallCapabilities", caps[i], (IMP)hook_true);
   n += swz_logged("UIStatusBarSignalStrengthItemView", "_updateWithRaw:bars:enableRSSI:showFailure:useSmallBars:", (IMP)hook_sb_bars);
   n += swz_logged("UIStatusBarServiceItemView", "setServiceString:", (IMP)hook_sb_service);
+  n += swz_logged("UIStatusBarServiceItemView", "updateForContentType:serviceString:serviceCrossfadeString:maxWidth:actions:", (IMP)hook_sb_update);
   char l[96]; unsigned long u = 0; l[0] = 0;
   append(l, sizeof l, &u, "telephony presence hooks: ");
   append_uint(l, sizeof l, &u, (unsigned long)n);
