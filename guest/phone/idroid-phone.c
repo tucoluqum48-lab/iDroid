@@ -619,6 +619,42 @@ static void probe_tclient(void) {
   free(all);
 }
 
+static unsigned char hook_ct_supportscell(id self, SEL cmd) {
+  (void)self; (void)cmd;
+  log_line("ctc supportsCellular called");
+  return 1;
+}
+static id hook_ct_getsub_err(id self, SEL cmd, id *err) {
+  log_line("ctc getSubscriptionInfoWithError called");
+  IMP o = orig_find(self, cmd);
+  if (o) return ((id (*)(id, SEL, id *))o)(self, cmd, err);
+  return 0;
+}
+static void hook_ct_getsub_blk(id self, SEL cmd, id blk) {
+  log_line("ctc getSubscriptionInfo: called");
+  IMP o = orig_find(self, cmd);
+  if (o) ((void (*)(id, SEL, id))o)(self, cmd, blk);
+}
+static id hook_ct_getactive(id self, SEL cmd, id *err) {
+  log_line("ctc getActiveContexts called");
+  IMP o = orig_find(self, cmd);
+  if (o) return ((id (*)(id, SEL, id *))o)(self, cmd, err);
+  return 0;
+}
+static void hook_ct_curdata(id self, SEL cmd, id blk) {
+  log_line("ctc getCurrentDataSubscriptionContext called");
+  IMP o = orig_find(self, cmd);
+  if (o) ((void (*)(id, SEL, id))o)(self, cmd, blk);
+}
+
+static void arm_ctclient(void) {
+  swz_logged("CoreTelephonyClient", "supportsCellular", (IMP)hook_ct_supportscell);
+  swz_logged("CoreTelephonyClient", "getSubscriptionInfoWithError:", (IMP)hook_ct_getsub_err);
+  swz_logged("CoreTelephonyClient", "getSubscriptionInfo:", (IMP)hook_ct_getsub_blk);
+  swz_logged("CoreTelephonyClient", "getActiveContexts:", (IMP)hook_ct_getactive);
+  swz_logged("CoreTelephonyClient", "getCurrentDataSubscriptionContext:", (IMP)hook_ct_curdata);
+}
+
 static void probe_statusbar(void) {
   int count = p_objc_getClassList(0, 0);
   if (count <= 0) return;
@@ -689,6 +725,7 @@ static void arm_telephony(void) {
   probe_statusbar();
   probe_ct();
   probe_tclient();
+  arm_ctclient();
 }
 
 static void arm_dial_scan(void) {
