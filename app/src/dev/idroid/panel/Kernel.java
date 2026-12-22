@@ -316,6 +316,17 @@ final class Kernel {
             cmd.add("--serial");
             cmd.add(customSerial);
         }
+        if (device.ios()) {
+            String spoof = UltraPrefs.modelSpoof(c);
+            if (!"iPhone14,7".equals(spoof)) {
+                cmd.add("--spoof-model");
+                cmd.add(spoof);
+                cmd.add("--spoof-board");
+                cmd.add(UltraPrefs.modelBoard(spoof));
+                cmd.add("--spoof-target");
+                cmd.add(UltraPrefs.modelTarget(spoof));
+            }
+        }
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);

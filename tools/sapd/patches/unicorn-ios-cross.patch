@@ -1,0 +1,11 @@
+--- a/qemu/configure
++++ b/qemu/configure
+@@ -434,7 +434,7 @@
+   # run 64-bit userspace code.
+   # If the user didn't specify a CPU explicitly and the kernel says this is
+   # 64 bit hw, then assume x86_64. Otherwise fall through to the usual detection code.
+-  if test -z "$cpu" && test "$(sysctl -n hw.optional.x86_64)" = "1"; then
++  if test -z "$cpu" && ! check_define __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ && test "$(sysctl -n hw.optional.x86_64)" = "1"; then
+     cpu="x86_64"
+   fi
+   ;;

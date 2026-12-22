@@ -32,6 +32,21 @@
     <!-- iOS's haptics (HapticLink). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- iDroid Ultra: edge gesture shield overlay (EmuGuard port). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- iDroid Ultra: host-SIM communications bridge (calls / SMS / mobile network diagnostics). -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- iDroid Ultra: full Android gallery access (Files virtual gallery + DCIM sync). -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Where the phone is, for iOS's Location Services (LocationLink), while iDroid is in
          front: asked at the first start, never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -44,12 +59,17 @@
 
     <application
         android:name=".IdroidApp"
-        android:label="iDroid"
+        android:label="iDroid Ultra"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Panel">
+        <!-- Embedded classic Xposed/LSPosed module: HyperOS privacy indicator hider -->
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="iDroid Ultra 隐私指示器隐藏：相机 / 麦克风 / 定位 / 投屏绿点" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -71,6 +91,13 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title"
+            android:theme="@style/Theme.Idroid"
+            android:taskAffinity="dev.idroid.panel.settings"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name=".UltraActivity"
+            android:exported="false"
+            android:label="iDroid Ultra"
             android:theme="@style/Theme.Idroid"
             android:taskAffinity="dev.idroid.panel.settings"
             android:screenOrientation="portrait" />

@@ -998,6 +998,7 @@ func jobCmd(args []string) (result error) {
 	root := fl.String("root", "", "the root")
 	packages := fl.Bool("packages", false, "register the launch daemons of the rootless bootstrap's packages")
 	islandFill := fl.String("island-fill", "", "yes or no: draw the idle Dynamic Island pill in SpringBoard; empty: leave it")
+	lockscreen := fl.Bool("lockscreen", false, "keep the phone's native iOS Lock Screen enabled at boot")
 	fl.Parse(args)
 	if *root == "" || fl.NArg() != 0 {
 		usage()
@@ -1072,6 +1073,11 @@ func jobCmd(args []string) (result error) {
 	if !isWatch(*root) && *islandFill != "" {
 		if err := syncSpringBoardIslandFill(*root, *islandFill == "yes"); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set Dynamic Island fill: %v\n", err)
+		}
+	}
+	if !isWatch(*root) && *lockscreen {
+		if err := syncSpringBoardLockscreen(*root, true); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot enable native Lock Screen: %v\n", err)
 		}
 	}
 	// The packages' IOKit services too, before what may fail: a boot without packages has

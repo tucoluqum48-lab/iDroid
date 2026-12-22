@@ -2,6 +2,7 @@
 
 package dev.idroid.panel;
 
+import android.content.Context;
 import android.os.Build;
 import android.view.Display;
 import android.view.Surface;
@@ -49,6 +50,17 @@ final class DisplayLink {
         SurfaceControl parent = surface != null && target != null && Build.VERSION.SDK_INT >= 34
                 ? target.getSurfaceControl() : null;
         setSurface(surface, parent != null && parent.isValid() ? parent : null);
+        if (surface != null && Build.VERSION.SDK_INT >= 30 && view != null) {
+            Context ctx = view.getContext();
+            if (UltraPrefs.forceFps(ctx) && Device.current(ctx) != Device.MAC) {
+                float hz = Gpu.forcedRate(ctx, UltraPrefs.forcedHz(ctx));
+                if (hz >= 10) {
+                    try {
+                        surface.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                    } catch (Throwable ignored) { }
+                }
+            }
+        }
     }
 
     /** The panel's rectangle on that surface, its quarter-turn rotation from portrait, and whether it is on. */

@@ -80,20 +80,39 @@ final class OrientationLockSync {
         boolean androidLocked = readAndroidLocked();
         synchronized (STATE_LOCK) {
             if (sharedState != null && syncedDevice == device) {
-                return toRequestedOrientation(sharedState.activityMode());
+                return ultraOrientation(toRequestedOrientation(sharedState.activityMode()), androidLocked);
             }
         }
         OrientationLockSyncState preview = new OrientationLockSyncState(device == Device.PAD, androidLocked);
-        return toRequestedOrientation(preview.activityMode());
+        return ultraOrientation(toRequestedOrientation(preview.activityMode()), androidLocked);
     }
 
     int currentRequestedOrientation() {
+        boolean androidLocked = readAndroidLocked();
         synchronized (STATE_LOCK) {
             if (sharedState != null && syncedDevice == device) {
-                return toRequestedOrientation(sharedState.activityMode());
+                return ultraOrientation(toRequestedOrientation(sharedState.activityMode()), androidLocked);
             }
         }
         return initialRequestedOrientation();
+    }
+
+    /**
+     * iDroid Ultra's hard fix for HyperOS 4 + iOS 26 both-locked rotation: while Android's
+     * auto-rotate switch is off, the activity window itself is pinned to portrait, no matter
+     * what iOS reports over orientation-lock. This runs below the firmware, so the panel cannot
+     * follow the accelerometer when the guest's own lock is ignored.
+     */
+    private int ultraOrientation(int original, boolean androidLocked) {
+        String mode = UltraPrefs.orientationMode(app);
+        if (UltraPrefs.ORIENT_OFF.equals(mode)) return original;
+        if (UltraPrefs.ORIENT_PORTRAIT.equals(mode)) return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if (UltraPrefs.ORIENT_SYSTEM.equals(mode)) {
+            return androidLocked ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+        }
+        // ORIENT_FIX: trust Android's lock unconditionally; otherwise keep iDroid's own sync.
+        return androidLocked ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : original;
     }
 
     @SuppressWarnings("deprecation")  // FileObserver(File, int) requires API 29

@@ -830,6 +830,12 @@ final class Gpu {
         // Keep 60 Hz on small-floor GPUs (e.g. 2-core Mali-G57) so high-refresh panels do not saturate them.
         float allowed = allowedRate(c, device, a.small);
         int limit = RefreshMode.current(c).hz;
+        if (UltraPrefs.forceFps(c) && Device.current(c) != Device.MAC) {
+            // Ultra: ignore Settings' cap and small-floor heuristics; lock the guest beat to the
+            // highest mode at the target rate so iOS never drops its display link when idle.
+            allowed = forcedRate(c, UltraPrefs.forcedHz(c));
+            limit = 0;
+        }
         if (limit > 0 && allowed > limit) allowed = limit;
         if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         return o;
@@ -877,10 +883,37 @@ final class Gpu {
      * selected ceiling bounded by the screen, including equality; Auto remains 0.
      */
     static int limitedRate(Context c) {
+        if (UltraPrefs.forceFps(c) && Device.current(c) != Device.MAC)
+            return Math.round(forcedRate(c, UltraPrefs.forcedHz(c)));
         int limit = RefreshMode.current(c).hz;
         if (limit <= 0) return 0;
         float rate = Math.min(limit, allowedRate(c, false));
         return rate >= 10 ? Math.round(rate) : 0;
+    }
+
+    /** The panel mode closest to {@code target} at the active resolution, never below it when avoidable. */
+    static float forcedRate(Context c, int target) {
+        Display d = Device.current(c) == Device.MAC ? MacExternalDisplay.pickDisplay(c) : null;
+        boolean external = d != null;
+        if (d == null) {
+            DisplayManager dm = c.getSystemService(DisplayManager.class);
+            d = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
+        }
+        if (d == null) return target;
+        Display.Mode now = d.getMode();
+        if (now == null) return target;
+        if (external) return Math.max(now.getRefreshRate(), target);
+        float bestUnder = 0, max = 0, bestOver = Float.MAX_VALUE;
+        for (Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()) continue;
+            float r = m.getRefreshRate();
+            if (r <= target + 1f) bestUnder = Math.max(bestUnder, r);
+            if (r >= target - 1f) bestOver = Math.min(bestOver, r);
+            max = Math.max(max, r);
+        }
+        if (bestOver != Float.MAX_VALUE && bestOver <= target + 16f) return bestOver;
+        if (bestUnder > 0) return bestUnder;
+        return max > 0 ? max : target;
     }
 
     /**
@@ -891,6 +924,8 @@ final class Gpu {
      * capped at 60 Hz). 0 with no display.
      */
     static float allowedRate(Context c, boolean saver) {
+        if (UltraPrefs.forceFps(c) && Device.current(c) != Device.MAC)
+            return forcedRate(c, UltraPrefs.forcedHz(c));
         return allowedRate(c, Device.current(c), saver);
     }
 

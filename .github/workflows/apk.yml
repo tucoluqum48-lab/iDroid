@@ -353,6 +353,9 @@ jobs:
             echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
           fi
 
+      - name: Guest injection dylibs (lock / phone)
+        run: sh scripts/build-ultra-guest.sh
+
       - name: APK
         id: apk
         run: |

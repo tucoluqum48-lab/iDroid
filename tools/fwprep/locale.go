@@ -35,6 +35,8 @@ type localeSettings struct {
 	BoldText     string `json:"boldtext,omitempty"`     // "yes", "no", "": not said
 	// Not Android's: "yes" while the boot draws on the CPU (Locales.java), "no" on the GPU.
 	ReduceTransparency string `json:"reducetransparency,omitempty"` // "yes", "no", "": not said
+	// Ultra: write "no" even over an iOS choice or a missing stamp, restoring Liquid Glass.
+	ForceReduceTransparency bool `json:"-"`
 	// Keyboards for Android's languages (input modes such as de_DE), added to iOS's.
 	Keyboards []string `json:"keyboards,omitempty"`
 }
@@ -199,12 +201,21 @@ func applyLocale(root string, want localeSettings) error {
 	// Reduce Transparency (Settings > Accessibility > Display & Text Size), the key beside
 	// ReduceMotionEnabled in libAccessibility's. "no" is written only to undo a "yes" of
 	// this: off is iOS's default, and a first "no" would turn off one chosen in iOS.
-	if want.ReduceTransparency != "" && want.ReduceTransparency != last.ReduceTransparency &&
-		(want.ReduceTransparency == "yes" || last.ReduceTransparency == "yes") {
-		ax["EnhancedBackgroundContrastEnabled"] = want.ReduceTransparency == "yes"
+	ua := map[string]any{}
+	if want.ReduceTransparency != "" && (want.ForceReduceTransparency ||
+		(want.ReduceTransparency != last.ReduceTransparency &&
+			(want.ReduceTransparency == "yes" || last.ReduceTransparency == "yes"))) {
+		v := want.ReduceTransparency == "yes"
+		ax["EnhancedBackgroundContrastEnabled"] = v
+		ua["reduceTransparency"] = v
 	}
 	if len(ax) > 0 {
 		if err := mergePlist(filepath.Join(prefs, "com.apple.Accessibility.plist"), ax); err != nil {
+			return err
+		}
+	}
+	if len(ua) > 0 {
+		if err := mergePlist(filepath.Join(prefs, "com.apple.universalaccess.plist"), ua); err != nil {
 			return err
 		}
 	}
@@ -349,6 +360,7 @@ func localeCmd(args []string) error {
 	fl.StringVar(&s.ReduceMotion, "reducemotion", "", "yes or no: Reduce Motion; empty: leave it")
 	fl.StringVar(&s.BoldText, "boldtext", "", "yes or no: Bold Text; empty: leave it")
 	fl.StringVar(&s.ReduceTransparency, "reducetransparency", "", "yes or no: Reduce Transparency; empty: leave it")
+	fl.BoolVar(&s.ForceReduceTransparency, "force-reducetransparency", false, "write Reduce Transparency even over iOS's own choice")
 	kbs := fl.String("keyboards", "", "input modes to add to iOS's keyboards, e.g. en_US,de_DE")
 	fl.Parse(args)
 	if *root == "" || fl.NArg() != 0 {

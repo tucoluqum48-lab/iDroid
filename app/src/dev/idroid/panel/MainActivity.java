@@ -64,6 +64,18 @@ public final class MainActivity extends Activity {
     private float lastRefreshModeHz;
     private float lastRefreshLiveHz;
     private boolean lastRefreshCapped;
+    /** iDroid Ultra: 1 Hz guard that re-asserts 120 Hz even when HyperOS tries to dip while idle. */
+    private final android.os.Handler ultraHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable ultraGuard = new Runnable() {
+        @Override public void run() {
+            if (!resumed || isFinishing() || isDestroyed()) return;
+            if (UltraPrefs.forceFps(MainActivity.this) && !mac) {
+                if (panel != null) panel.forceReapplyRate();
+                syncDisplayRefreshRate();
+            }
+            ultraHandler.postDelayed(this, 1000);
+        }
+    };
     private int lastDisplayRotationState = -1;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int displayId) { }
@@ -174,6 +186,14 @@ public final class MainActivity extends Activity {
         if (!(modeHz > 0f || liveHz > 0f)) return;
         int displayId = d.getDisplayId();
         boolean capped = isDisplayRateCapped();
+        if (UltraPrefs.forceFps(this) && !mac) {
+            float forced = Gpu.forcedRate(this, UltraPrefs.forcedHz(this));
+            if (forced >= 10f) {
+                modeHz = forced;
+                liveHz = forced;
+                capped = false;
+            }
+        }
         boolean unchanged = hasSyncedRefresh
                 && displayId == lastRefreshDisplayId
                 && Float.floatToIntBits(modeHz) == Float.floatToIntBits(lastRefreshModeHz)
@@ -313,6 +333,18 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
+        if (UltraPrefs.prefs(this).getBoolean("apply_on_boot", true)) {
+            final android.content.Context appCtx = getApplicationContext();
+            new Thread(() -> {
+                try { UltraRoot.applyAll(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "boot apply", e); }
+                try { UltraRelay.start(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "relay start", e); }
+                try { AppleLink.start(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "apple link start", e); }
+                try { StoreAuto.maybeAuto(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "store auto", e); }
+            }, "ultra-boot-apply").start();
+        }
+        try { PhoneBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "phone bridge", e); }
+        try { CommBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "comm bridge", e); }
+        try { GalleryBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "gallery bridge", e); }
         displayManager = getSystemService(DisplayManager.class);
         powerManager = getSystemService(android.os.PowerManager.class);
         BatteryLink.start(this);  // the phone's battery, for the iOS running here
@@ -334,6 +366,11 @@ public final class MainActivity extends Activity {
         };
         Kernel.onEnd = end;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 24) {
+            boolean extreme = UltraPrefs.rootBoost(this)
+                    && UltraPrefs.PERF_EXTREME.equals(UltraPrefs.perfProfile(this));
+            getWindow().setSustainedPerformanceMode(extreme);
+        }
         // The whole screen, under the system bars and around a camera cutout, as the
         // phone's own panel goes around its.
         if (Build.VERSION.SDK_INT >= 28) configureDisplayCutout();
@@ -393,6 +430,10 @@ public final class MainActivity extends Activity {
         overlayParams.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
         root.addView(performance, overlayParams);
         setContentView(root);
+        if (device.ios() && !watch) {
+            LockBridge.start(getApplicationContext());
+            HostLockSync.start(getApplicationContext());
+        }
         if (device == Device.PHONE && hasPip(this)) panel.onLayout(this::updatePip);
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
         applyImmersiveMode();
@@ -583,6 +624,10 @@ public final class MainActivity extends Activity {
                 && (e.isFromSource(InputDevice.SOURCE_MOUSE) || e.isFromSource(InputDevice.SOURCE_TOUCHPAD))) {
             return true;
         }
+        // iDroid Ultra: volume-up + volume-down chord toggles the built-in EmuGuard-style shield.
+        if (!watch && !mac && (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP
+                || e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN)
+                && GestureShield.handleKey(this, e)) return true;
         // A physical keyboard's Back and volume keys belong to that keyboard, not
         // the host navigation bar or the phone's volume rocker.
         if (!watch && !mac && link != null && (gamepad.key(e) || panel.mouseKey(e) || link.keyboard.key(e))) return true;
@@ -926,10 +971,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (Build.VERSION.SDK_INT >= 31 || panel == null || watch || isFinishing()
-                || isInPictureInPictureMode() || !hasPip(this) || !wantsPip()) return;
-        try { enterPictureInPictureMode(pipParams()); }
-        catch (IllegalStateException | IllegalArgumentException e) { android.util.Log.w("iDroid", "PiP unavailable", e); }
+        if (!(Build.VERSION.SDK_INT >= 31 || panel == null || watch || isFinishing()
+                || isInPictureInPictureMode() || !hasPip(this) || !wantsPip())) {
+            try { enterPictureInPictureMode(pipParams()); return; }
+            catch (IllegalStateException | IllegalArgumentException e) { android.util.Log.w("iDroid", "PiP unavailable", e); }
+        }
     }
 
     private void openCameraLink() {
@@ -1044,6 +1090,11 @@ public final class MainActivity extends Activity {
         }
         resumed = true;
         refreshPowerState();
+        if (orientationLock != null) applyRequestedOrientation(orientationLock.currentRequestedOrientation());
+        if (panel != null && UltraPrefs.forceFps(this)) panel.forceReapplyRate();
+        GestureShield.sync(this);
+        ultraHandler.removeCallbacks(ultraGuard);
+        ultraHandler.post(ultraGuard);
         bluetooth.focus(hasWindowFocus() && !isInPictureInPictureMode());
         syncMacDisplay();
         syncDisplayRefreshRate();
@@ -1075,6 +1126,8 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         resumed = false;
         pinAttemptedThisResume = false;
+        ultraHandler.removeCallbacks(ultraGuard);
+        GestureShield.onPause();
         bluetooth.focus(false);
         returnKey.cancel();
         inputFocus(false);

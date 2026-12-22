@@ -146,6 +146,18 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         }
     }
 
+    /** Re-register callbacks and republish routes/DNS (Ultra: mobile-network repair). */
+    static synchronized void restart(Context context, File home) {
+        ConnectivityManager cm = context.getApplicationContext().getSystemService(ConnectivityManager.class);
+        if (cm != null && current != null) {
+            try { cm.unregisterNetworkCallback(current); } catch (RuntimeException ignored) { }
+            try { cm.unregisterNetworkCallback(current.vpnCallback); } catch (RuntimeException ignored) { }
+            current.releaseLock();
+            current = null;
+        }
+        start(context, home);
+    }
+
     @Override public void onAvailable(Network network) {
         synchronized (NetworkLink.class) {
             if (current != this) return;

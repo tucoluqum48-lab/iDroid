@@ -27,6 +27,9 @@ unsigned display_scale();
 
 // Read once a process, from the root set at start.
 const Identity& get();
+// iDroid Ultra: optional user-visible model spoof (iPhone14,7 -> another iPhone board).
+// Keeps phone() true; only changes reported identity strings, never the firmware.
+void spoof_model(const char* model, const char* board, const char* target_type);
 // Whether the root is a phone's (the firmware iDroid was made for), a watch's, or a Mac's.
 bool phone();
 bool watch();

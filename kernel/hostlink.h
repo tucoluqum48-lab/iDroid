@@ -275,7 +275,7 @@ struct Picture {
   uint64_t bytes_per_row;
   bool rgba16f;
 };
-inline constexpr int kMaxFps = 60;
+inline constexpr int kMaxFps = 240;
 // Nominal-deadline scanout pacer: advances `next_scan_us` by the full refresh period while
 // allowing bounded early delivery (period / 10) for VSync jitter. Steady refresh-rate swaps
 // do not phase-beat against the throttle, idle gaps reset the deadline without accumulating

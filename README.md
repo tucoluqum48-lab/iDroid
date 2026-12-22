@@ -1,3 +1,35 @@
+# iDroid Ultra —— iDroid 的独立开源分支
+
+> 基线：[tiann/iDroid](https://github.com/tiann/iDroid) `0.10`（commit `dbfcdce`，`0.10-254-gdbfcdce`）。
+> 包名 `dev.idroid.panel`，与上游同签名可覆盖安装。许可证 GPL-3.0-or-later（继承上游）。
+> **当前发布版本：1.0.0**（versionCode 20261237，tag `v1.0.0`）。
+> 本分支的完整修改清单、逐版本 changelog、安装/升级注意事项与已知限制见 **[RELEASE-1.0.0.md](RELEASE-1.0.0.md)**。
+
+**Ultra 分支在上游之上增加：**
+
+- iOS 26 原生锁屏：数字密码盘 + 真实 keybag 校验链 + 解锁 grant（真机验证通过）
+- 设置内原生 2D Face ID 录入/校验/清除（Settings 原生行注入）
+- 宿主 SIM 桥：打电话/发短信/收短信/来电来信通知（Android Telecom/SmsManager 真桥接）
+- iOS 状态栏蜂窝信号/运营商显示（CoreTelephony hook）
+- 全局 120Hz 性能链路：CPU/GPU 锁频 extreme 档、`Surface.setFrameRate` FIXED_SOURCE、持续性能模式
+- 隐私绿点三层防护、方向锁/手势盾/机型伪装、Store/FairPlay 离线解密与重签、相册直通
+- 面板精简：移除全部不生效/冗余设置项
+
+**快速构建（Linux + Android SDK/NDK，无需 Mac）：**
+
+```sh
+export ANDROID_HOME=/path/to/android-sdk JAVA_HOME=/path/to/jdk17
+export ANDROID_NDK=/path/to/android-ndk-r28c
+sh scripts/build-ultra-guest.sh     # 交叉编译 lock/phone 注入 dylib（stub 链接+重签）
+VERSION_CODE=20261237 VERSION_NAME=1.0.0 sh scripts/build-ultra-apk.sh
+# 产物：build/apk/idroid-ultra.apk
+```
+
+其余上游原生构建流程（kernel/GPU/固件等）见下方上游 README 与 `docs/`。
+**免责声明**：本项目仅供学习研究；iOS 商标与系统组件版权归 Apple Inc.；使用本软件产生的一切后果自负。
+
+---
+
 <p align="center">
   <img src="assets/idroid-logo.svg" alt="iDroid" width="96" height="96">
 </p>

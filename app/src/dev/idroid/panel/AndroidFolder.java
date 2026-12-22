@@ -3,6 +3,7 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,6 +14,7 @@ import android.net.LocalSocketAddress;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.provider.MediaStore;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -33,11 +35,17 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /** Read-only bridge for the tree chosen by the user. The guest never supplies a URI. */
 final class AndroidFolder {
     private static final int PICK = 0x4644;
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+    /** Sentinel stored in shared-folders: serve all MediaStore images/videos as a virtual tree. */
+    static final String GALLERY = "@gallery";
     private static final String[] COLUMNS = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED };
     private static final ThreadPoolExecutor readers = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS,
@@ -93,6 +101,25 @@ final class AndroidFolder {
         }
     }
 
+    static boolean galleryActive(Context c, Device d) {
+        return d != null && GALLERY.equals(prefs(c).getString(d.name(), null));
+    }
+
+    /** One-tap: expose Android's whole photo/video library through the existing iOS Folder extension. */
+    static boolean enableGallery(Context c, Device d) {
+        if (d == null || !d.ios()) return false;
+        SharedPreferences p = prefs(c);
+        String old = p.getString(d.name(), null);
+        p.edit().putString(d.name(), GALLERY).apply();
+        stop(d);
+        new Thread(() -> start(c, d), "Start gallery folder").start();
+        if (old != null && !GALLERY.equals(old) && !p.getAll().containsValue(old)) {
+            try { c.getContentResolver().releasePersistableUriPermission(Uri.parse(old), READ); }
+            catch (SecurityException ignored) { }
+        }
+        return true;
+    }
+
     private static void set(Context c, Device device, String tree) {
         SharedPreferences p = prefs(c);
         String old = p.getString(device.name(), null);
@@ -120,8 +147,9 @@ final class AndroidFolder {
         if (!device.ios()) return;
         Context app = context.getApplicationContext();
         String saved = prefs(app).getString(device.name(), null);
-        if (saved == null || !app.getContentResolver().getPersistedUriPermissions().stream()
-                .anyMatch(p -> p.isReadPermission() && saved.equals(p.getUri().toString()))) {
+        boolean gallery = GALLERY.equals(saved);
+        if (saved == null || (!gallery && !app.getContentResolver().getPersistedUriPermissions().stream()
+                .anyMatch(p -> p.isReadPermission() && saved.equals(p.getUri().toString())))) {
             stop(device);
             return;
         }
@@ -198,6 +226,14 @@ final class AndroidFolder {
     // cannot select an unrelated document, even if Android has another grant for it.
     private static void respond(Context app, Device device, String saved, JSONObject request,
                                 DataOutputStream out) throws IOException, JSONException {
+        if (GALLERY.equals(saved)) {
+            try {
+                respondGallery(app, device, saved, request, out);
+            } catch (SecurityException e) {
+                frame(out, "{\"error\":\"offline\"}".getBytes(StandardCharsets.UTF_8));
+            }
+            return;
+        }
         Uri tree = Uri.parse(saved);
         ContentResolver resolver = app.getContentResolver();
         String op = request.getString("op");
@@ -258,5 +294,198 @@ final class AndroidFolder {
         }
         if (wanted != null) throw new FileNotFoundException();
         return rows;
+    }
+
+    // ---- virtual Android gallery (MediaStore) ----
+
+    private static JSONObject galleryItem(String name, boolean folder, String id) throws JSONException {
+        return new JSONObject().put("id", id).put("name", name).put("folder", folder);
+    }
+
+    private static void respondGallery(Context app, Device device, String saved, JSONObject request,
+                                       DataOutputStream out) throws IOException, JSONException {
+        ContentResolver resolver = app.getContentResolver();
+        String op = request.getString("op");
+        JSONArray path = request.getJSONArray("path");
+        JSONObject item = galleryItem("Android", true, "root");
+        if (path.length() == 0) {
+            if ("list".equals(op)) {
+                JSONArray rows = new JSONArray();
+                rows.put(galleryItem("全部照片与视频", true, "all"));
+                rows.put(galleryItem("相册", true, "albums"));
+                frame(out, new JSONObject().put("item", item).put("children", rows)
+                        .toString().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            frame(out, new JSONObject().put("item", item).toString().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        String first = path.getString(0);
+        if ("all".equals(first) || "albums".equals(first)) {
+            if (path.length() == 1) {
+                String title = "all".equals(first) ? "全部照片与视频" : "相册";
+                JSONObject dir = galleryItem(title, true, first);
+                JSONObject result = new JSONObject().put("item", dir);
+                if ("list".equals(op)) {
+                    result.put("children", "all".equals(first)
+                            ? listAllMedia(resolver, null, saved, app, device, null)
+                            : listAlbums(resolver));
+                }
+                frame(out, result.toString().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            if ("albums".equals(first) && path.length() == 2) {
+                String id = path.getString(1);
+                if (!id.startsWith("album:")) throw new FileNotFoundException();
+                String bucket = id.substring("album:".length());
+                JSONObject dir = galleryItem(bucket.isEmpty() ? "其他相册" : bucket, true, id);
+                JSONObject result = new JSONObject().put("item", dir);
+                if ("list".equals(op)) result.put("children", listAllMedia(resolver, bucket, saved, app, device, null));
+                frame(out, result.toString().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            // path ends at a media child
+            String mediaId = path.getString(path.length() - 1);
+            String bucket = "albums".equals(first) && path.length() >= 3 && path.getString(1).startsWith("album:")
+                    ? path.getString(1).substring("album:".length()) : null;
+            String[] found = resolveMedia(resolver, mediaId, bucket, saved, app, device);
+            JSONObject media = mediaItemFrom(found);
+            if ("list".equals(op)) {
+                frame(out, new JSONObject().put("item", media).put("children", new JSONArray())
+                        .toString().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            if (!"get".equals(op)) {
+                frame(out, new JSONObject().put("item", media).toString().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            Uri base = "img".equals(found[0]) ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+            Uri uri = ContentUris.withAppendedId(base, Long.parseLong(found[1]));
+            try (InputStream source = resolver.openInputStream(uri)) {
+                if (source == null) throw new FileNotFoundException();
+                frame(out, new JSONObject().put("item", media).toString().getBytes(StandardCharsets.UTF_8));
+                byte[] buffer = new byte[65536];
+                for (int n; (n = source.read(buffer)) != -1; ) {
+                    if (!saved.equals(prefs(app).getString(device.name(), null))) throw new IOException("revoked");
+                    out.writeInt(n);
+                    out.write(buffer, 0, n);
+                }
+                out.writeInt(0);
+            }
+            return;
+        }
+        throw new FileNotFoundException();
+    }
+
+    private static JSONArray listAlbums(ContentResolver resolver) throws JSONException {
+        final Map<String, Integer> buckets = new LinkedHashMap<>();
+        for (Uri base : new Uri[]{MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI}) {
+            try (Cursor c = resolver.query(base, new String[]{"bucket_display_name"}, null, null, null)) {
+                if (c == null) continue;
+                while (c.moveToNext()) {
+                    String b = c.getString(0);
+                    if (b == null || b.trim().isEmpty()) b = "其他相册";
+                    Integer n = buckets.get(b);
+                    buckets.put(b, n == null ? 1 : n + 1);
+                }
+            }
+        }
+        JSONArray rows = new JSONArray();
+        for (Map.Entry<String, Integer> e : buckets.entrySet()) {
+            JSONObject row = galleryItem(e.getKey(), true, "album:" + e.getKey());
+            row.put("size", e.getValue());
+            rows.put(row);
+        }
+        return rows;
+    }
+
+    private static JSONArray listAllMedia(ContentResolver resolver, String bucket, String saved,
+                                          Context app, Device device, String wanted) throws JSONException {
+        JSONArray rows = new JSONArray();
+        boolean[] seen = new boolean[1];
+        for (int kind = 0; kind < 2; kind++) {
+            Uri base = kind == 0 ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+            String k = kind == 0 ? "img" : "vid";
+            String selection = bucket == null ? null : "bucket_display_name=?";
+            String[] args = bucket == null ? null : new String[]{bucket};
+            if (bucket != null && "其他相册".equals(bucket)) {
+                selection = "(bucket_display_name IS NULL OR bucket_display_name='')";
+                args = null;
+            }
+            String[] cols = {"_id", "display_name", "size", "date_modified", "mime_type"};
+            try (Cursor c = resolver.query(base, cols, selection, args, "date_modified DESC")) {
+                if (c == null) continue;
+                while (c.moveToNext()) {
+                    long id = c.getLong(0);
+                    String name = c.getString(1);
+                    if (name == null || name.trim().isEmpty()) name = k + "_" + id;
+                    if (wanted != null && !wanted.equals("m:" + k + ":" + id)) continue;
+                    JSONObject row = galleryItem(uniqueName(rows, name, id), false, "m:" + k + ":" + id);
+                    if (!c.isNull(2)) row.put("size", c.getLong(2));
+                    long mod = c.getLong(3);
+                    row.put("modified", mod > 10000000000L ? mod : mod * 1000L);
+                    String mime = c.getString(4);
+                    if (mime != null) row.put("mime", mime);
+                    rows.put(row);
+                    if (wanted != null) return rows;
+                }
+            }
+        }
+        return rows;
+    }
+
+    private static String uniqueName(JSONArray rows, String name, long id) {
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && name.equals(row.optString("name"))) {
+                int dot = name.lastIndexOf('.');
+                return dot > 0 ? name.substring(0, dot) + "_" + id + name.substring(dot) : name + "_" + id;
+            }
+        }
+        return name;
+    }
+
+    /** Returns {kind, mediaId, name, size, modified, mime}. */
+    private static String[] resolveMedia(ContentResolver resolver, String mediaId, String bucket, String saved,
+                                         Context app, Device device) throws IOException {
+        if (mediaId == null || !mediaId.startsWith("m:")) throw new FileNotFoundException();
+        String[] parts = mediaId.split(":", 3);
+        if (parts.length != 3) throw new FileNotFoundException();
+        String kind = parts[1];
+        long id;
+        try { id = Long.parseLong(parts[2]); } catch (NumberFormatException e) { throw new FileNotFoundException(); }
+        Uri base = "img".equals(kind) ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                : "vid".equals(kind) ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : null;
+        if (base == null) throw new FileNotFoundException();
+        String[] cols = {"_id", "display_name", "size", "date_modified", "mime_type"};
+        try (Cursor c = resolver.query(base, cols, "_id=?", new String[]{String.valueOf(id)}, null)) {
+            if (c == null || !c.moveToFirst()) throw new FileNotFoundException();
+            String name = c.getString(1);
+            if (name == null || name.trim().isEmpty()) name = kind + "_" + id;
+            if (bucket != null) {
+                // Verify album membership when listing inside an album.
+                String bucketName = null;
+                try (Cursor b = resolver.query(base, new String[]{"bucket_display_name"}, "_id=?",
+                        new String[]{String.valueOf(id)}, null)) {
+                    if (b != null && b.moveToFirst()) bucketName = b.getString(0);
+                }
+                if (bucketName == null || bucketName.trim().isEmpty()) bucketName = "其他相册";
+                if (!bucketName.equals(bucket)) throw new FileNotFoundException();
+            }
+            long mod = c.getLong(3);
+            if (mod < 10000000000L) mod *= 1000L;
+            return new String[]{kind, String.valueOf(id), name, String.valueOf(c.isNull(2) ? 0 : c.getLong(2)),
+                    String.valueOf(mod), c.isNull(4) ? "" : c.getString(4)};
+        }
+    }
+
+    private static JSONObject mediaItemFrom(String[] f) throws JSONException {
+        JSONObject item = galleryItem(f[2], false, "m:" + f[0] + ":" + f[1]);
+        item.put("size", Long.parseLong(f[3]));
+        item.put("modified", Long.parseLong(f[4]));
+        if (f[5] != null && !f[5].isEmpty()) item.put("mime", f[5]);
+        return item;
     }
 }

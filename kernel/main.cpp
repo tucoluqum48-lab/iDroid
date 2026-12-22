@@ -111,6 +111,9 @@ int main(int argc, char** argv) {
   const char* battery_socket = nullptr;
   const char* torch_socket = nullptr;
   const char* wifi_socket = nullptr;
+  const char* spoof_model = nullptr;
+  const char* spoof_board = nullptr;
+  const char* spoof_target = nullptr;
   int first_pid = -1;
   bool sileo_enabled = false;
   bool home_placement = false;
@@ -203,6 +206,10 @@ int main(int argc, char** argv) {
       i += 6;
     }
     else if (!strcmp(argv[i], "--serial") && i + 1 < argc) iokit::set_serial(argv[++i]);
+    else if (!strcmp(argv[i], "--spoof-model") && i + 1 < argc) spoof_model = argv[++i];
+    else if (!strcmp(argv[i], "--spoof-board") && i + 1 < argc) spoof_board = argv[++i];
+    else if (!strcmp(argv[i], "--spoof-target") && i + 1 < argc) spoof_target = argv[++i];
+    else if (!strcmp(argv[i], "--force-refresh")) { /* Ultra: --refresh already carries the rate */ }
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
       // The panel's refresh rate. The framebuffer here reports no timing of its own, so Core
       // Animation takes its display's beat from its default (60 a second) or from this
@@ -255,6 +262,7 @@ int main(int argc, char** argv) {
   threads::qos_nice_init();
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
+  if (spoof_model) identity::spoof_model(spoof_model, spoof_board, spoof_target);
   proc::load_inject_conf();
   if (bluetooth::socket_path) {
     // Keep the idle VM fallback for other roots or a developer's own transport.

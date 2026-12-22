@@ -52,6 +52,7 @@ if [ -d app/hidden-api ]; then
   javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/hidden-classes" $(find app/hidden-api -name '*.java')
 fi
 JAVAC_CP="$JAR:$O/hidden-classes"
+[ -f app/libs/xposed-api-82.jar ] && JAVAC_CP="$JAVAC_CP:app/libs/xposed-api-82.jar"
 # A runtime jar's name may hold a space: the glob is a list of paths, while `for rj in $RUNTIME_JARS`
 # would split such a name in two.
 for rj in app/libs/runtime/*.jar; do
@@ -240,7 +241,9 @@ for daemon in \
   build/guest-store/redwood_fpdec \
   build/guest-store/redwood_bio_ctl \
   build/guest-store/libidroid_store.dylib \
-  build/guest-store/idroid-inject.conf; do
+  build/guest-store/idroid-inject.conf \
+    build/assets/daemons/libidroid_lock.dylib \
+    build/assets/daemons/libidroid_phone.dylib; do
   if [ -f "$daemon" ]; then
     cp "$daemon" "$O/assets/daemons/"
   else

@@ -1392,6 +1392,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     /** iOS is there with its Home Screen (or should be by now). Holds lock. */
     private boolean up(long now) {
         if (mac) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
+        // A passcode-locked native Lock Screen is static and SpringBoard does not post
+        // finishedstartup (so idroid-installd cannot write home-ready) until the first unlock.
+        // Once live frames have arrived and settled, show them now instead of holding the splash
+        // for two minutes; the Lock Screen / passcode keypad must stay reachable.
+        if (connected && !ready && !bootShown && stats != null && stats == Kernel.stats
+                && stats.first >= 0 && stats.last >= 0 && now - stats.last >= 1200) {
+            bootShown = true;
+            stats.home(now);
+        }
         return BootWait.panelReady(connected, ready, bootShown, now - connectedAt, readyAtLatest);
     }
 
@@ -1605,10 +1614,21 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** The rate to ask for now: `requestedHz`, capped at the saver rate (60 Hz) under saver. */
     private int effectiveHz(boolean saver) {
+        Context ctx = getContext();
+        if (UltraPrefs.forceFps(ctx) && Device.current(ctx) != Device.MAC) {
+            int forced = Math.round(Gpu.forcedRate(ctx, UltraPrefs.forcedHz(ctx)));
+            if (forced >= 10) return forced;
+        }
         if (!saver) return requestedHz;
         int hz = Math.round(Gpu.allowedRate(getContext(), true));
         if (hz < 10) hz = 60;
         return requestedHz > 0 ? Math.min(hz, requestedHz) : hz;
+    }
+
+    /** Ultra's 1 Hz guard: re-assert both the layer and window mode without resetting anything. */
+    void forceReapplyRate() {
+        int hz = effectiveHz(false);
+        if (hz > 0) applyRate(hz);
     }
 
     /**

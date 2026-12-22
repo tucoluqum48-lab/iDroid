@@ -727,6 +727,12 @@ func syncSpringBoardIslandFill(root string, fill bool) error {
 	return syncSpringBoardManagedPrefs(root, false, false, fill)
 }
 
+// syncSpringBoardLockscreen lets the native iOS Lock Screen stay on at boot while
+// leaving the Dynamic Island fill key, and every other managed key, alone.
+func syncSpringBoardLockscreen(root string, lockscreen bool) error {
+	return syncSpringBoardManagedPrefsEx(root, true, lockscreen, false, false)
+}
+
 // syncSpringBoardManagedPrefs updates SpringBoard's managed preferences in place,
 // preserving unrelated keys, plist format, host mode, and guest xattrs (user.idroid.mode,
 // user.idroid.owner). When setLockscreen is true (fwprep data), SBDontLockEver tracks
@@ -735,6 +741,10 @@ func syncSpringBoardIslandFill(root string, fill bool) error {
 // this plist recover SBDontLockEver so existing app roots do not stay on the Lock Screen.
 // Corrupt, symlinked, or non-dictionary files are left untouched and reported.
 func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bool) error {
+	return syncSpringBoardManagedPrefsEx(root, setLockscreen, lockscreen, true, fill)
+}
+
+func syncSpringBoardManagedPrefsEx(root string, setLockscreen, lockscreen, setFill, fill bool) error {
 	path := filepath.Join(root, springBoardManagedRelPath)
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -745,7 +755,7 @@ func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bo
 		if !setLockscreen || !lockscreen {
 			doc["SBDontLockEver"] = true
 		}
-		if fill {
+		if setFill && fill {
 			doc[islandFillKey] = true
 		}
 		if len(doc) == 0 {
@@ -808,14 +818,16 @@ func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bo
 		doc["SBDontLockEver"] = true
 		changed = true
 	}
-	if fill {
-		if v, ok := doc[islandFillKey].(bool); !ok || !v {
-			doc[islandFillKey] = true
+	if setFill {
+		if fill {
+			if v, ok := doc[islandFillKey].(bool); !ok || !v {
+				doc[islandFillKey] = true
+				changed = true
+			}
+		} else if hasFill {
+			delete(doc, islandFillKey)
 			changed = true
 		}
-	} else if hasFill {
-		delete(doc, islandFillKey)
-		changed = true
 	}
 	if !changed {
 		return nil

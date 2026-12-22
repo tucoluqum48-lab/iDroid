@@ -497,6 +497,10 @@ public final class SettingsActivity extends Activity {
         title.setText(R.string.settings_title);
         addHomeSearch();
         buildSearchIndex();
+        LinearLayout ultraGroup = group(null);
+        ui.leadingRow(ultraGroup, R.drawable.ic_ui_home_controls, 0xFFFF2D55,
+                "iDroid Ultra", "强制 120 帧 · Root 增强 · 隐私绿点 · 手势盾 · 机型伪装", null,
+                v -> startActivity(new android.content.Intent(this, UltraActivity.class)));
         Device current = Device.current(this);
         // HyperOS-style category rows: each has a 35dp colour tile and its own glyph, while
         // the page still follows the upstream category structure (one page per group).
@@ -1918,8 +1922,9 @@ public final class SettingsActivity extends Activity {
                 return;
             }
             dialog.dismiss();
+            StoreAuto.requestScan(getApplicationContext());
             render();
-            android.widget.Toast.makeText(this, getString(R.string.store_cred_imported, filename),
+            android.widget.Toast.makeText(this, getString(R.string.store_cred_imported, filename) + " · 已触发自动解密",
                     android.widget.Toast.LENGTH_SHORT).show();
         });
     }

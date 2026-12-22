@@ -79,6 +79,12 @@ final class Locales {
             default: cmd.add("auto"); break;  // MODE_NIGHT_AUTO, MODE_NIGHT_CUSTOM
         }
         accessibility(host, cmd);
+        // Ultra: never let Android's animation scale turn on iOS Reduce Motion. iOS 26 uses
+        // Reduce Motion to simplify Liquid Glass; undo only a "yes" an earlier Ultra build synced.
+        if (autoReduceMotionWasSet(root)) {
+            cmd.add("-reducemotion");
+            cmd.add("no");
+        }
         run(cmd, ProcessBuilder.Redirect.to(new File(root.getParentFile(), "fwprep-locale.log")));
     }
 
@@ -133,17 +139,25 @@ final class Locales {
         return app != null ? app : c;
     }
 
+    /** Did an earlier Ultra/fwprep run sync Android's 0x animation scale into iOS Reduce Motion? */
+    private static boolean autoReduceMotionWasSet(File root) {
+        try {
+            byte[] raw = java.nio.file.Files.readAllBytes(new File(root, "private/var/idroid/locale.json").toPath());
+            return "yes".equals(new org.json.JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8))
+                    .optString("reducemotion", ""));
+        } catch (IOException | org.json.JSONException e) {
+            return false;
+        }
+    }
+
     /**
-     * Android's font size, "Remove animations" (or animations scaled to off) and bold text, as
-     * iOS's Text Size, Reduce Motion and Bold Text.
+     * Android's font size and bold text, as iOS's Text Size and Bold Text. Reduce Motion is
+     * deliberately left to iOS's own Settings: Android's "Remove animations"/0x scale is a
+     * performance tweak and must not switch iOS 26 into simplified (non-Liquid-Glass) motion.
      */
     private static void accessibility(Context c, List<String> cmd) {
         cmd.add("-textsize");
         cmd.add(textSize(c.getResources().getConfiguration().fontScale));
-        android.content.ContentResolver cr = c.getContentResolver();
-        float animations = android.provider.Settings.Global.getFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
-        cmd.add("-reducemotion");
-        cmd.add(animations == 0f ? "yes" : "no");
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             int weight = c.getResources().getConfiguration().fontWeightAdjustment;
             if (weight != Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED) {
