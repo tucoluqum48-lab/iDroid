@@ -697,6 +697,44 @@ static void arm_ctclient(void) {
   swz_logged("CoreTelephonyClient", "getCurrentDataSubscriptionContext:", (IMP)hook_ct_curdata);
 }
 
+static void probe_cellular(void) {
+  int count = p_objc_getClassList(0, 0);
+  if (count <= 0) return;
+  Class *all = (Class *)malloc((unsigned long)count * sizeof(Class));
+  if (!all) return;
+  int got = p_objc_getClassList(all, count);
+  int budget = 200;
+  for (int i = 0; i < got && budget > 0; i++) {
+    const char *cn = p_class_getName(all[i]);
+    if (!cn) continue;
+    if (!(contains(cn, "Cellular") || contains(cn, "CellularSettings") || contains(cn, "SIM"))) continue;
+    if (contains(cn, "CT")) continue;
+    unsigned int mc = 0;
+    Method *ms = p_class_copyMethodList(all[i], &mc);
+    char hb[220]; unsigned long hu = 0; hb[0] = 0;
+    append(hb, sizeof hb, &hu, "probeCellular: "); append(hb, sizeof hb, &hu, cn);
+    append(hb, sizeof hb, &hu, " n="); append_uint(hb, sizeof hb, &hu, (unsigned long)mc);
+    log_line(hb); budget--;
+    if (ms) {
+      for (unsigned int j = 0; j < mc && budget > 0; j++) {
+        const char *mn = p_sel_getName(p_method_getName(ms[j]));
+        if (!mn) continue;
+        if (!(contains(mn, "Should") || contains(mn, "Show") || contains(mn, "cell") || contains(mn, "Cell") ||
+              contains(mn, "Sim") || contains(mn, "SIM") || contains(mn, "supported") || contains(mn, "Supported"))) continue;
+        char lb[300]; unsigned long lu = 0; lb[0] = 0;
+        append(lb, sizeof lb, &lu, "probeCellular:   "); append(lb, sizeof lb, &lu, mn);
+        append(lb, sizeof lb, &lu, " [");
+        const char *te = p_method_getTypeEncoding(ms[j]);
+        append(lb, sizeof lb, &lu, te ? te : "?");
+        append(lb, sizeof lb, &lu, "]");
+        log_line(lb); budget--;
+      }
+      free(ms);
+    }
+  }
+  free(all);
+}
+
 static void probe_statusbar(void) {
   int count = p_objc_getClassList(0, 0);
   if (count <= 0) return;
@@ -768,6 +806,7 @@ static void arm_telephony(void) {
   probe_ct();
   probe_tclient();
   arm_ctclient();
+  probe_cellular();
 }
 
 static void arm_dial_scan(void) {
