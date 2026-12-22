@@ -545,6 +545,45 @@ static int swz_logged(const char *cls, const char *sel, IMP imp) {
   return r;
 }
 
+static void probe_ct(void) {
+  int count = p_objc_getClassList(0, 0);
+  if (count <= 0) return;
+  Class *all = (Class *)malloc((unsigned long)count * sizeof(Class));
+  if (!all) return;
+  int got = p_objc_getClassList(all, count);
+  int budget = 120;
+  for (int i = 0; i < got && budget > 0; i++) {
+    const char *cn = p_class_getName(all[i]);
+    if (!cn) continue;
+    if (!(starts(cn, "CT") || starts(cn, "CoreTelephony"))) continue;
+    if (!(contains(cn, "Subscription") || contains(cn, "Sim") || contains(cn, "SIM") ||
+          contains(cn, "Cellular") || contains(cn, "Service"))) continue;
+    unsigned int mc = 0;
+    Method *ms = p_class_copyMethodList(all[i], &mc);
+    char hb[200]; unsigned long hu = 0; hb[0] = 0;
+    append(hb, sizeof hb, &hu, "probeCT: "); append(hb, sizeof hb, &hu, cn);
+    append(hb, sizeof hb, &hu, " n="); append_uint(hb, sizeof hb, &hu, (unsigned long)mc);
+    log_line(hb); budget--;
+    if (ms) {
+      for (unsigned int j = 0; j < mc && budget > 0; j++) {
+        const char *mn = p_sel_getName(p_method_getName(ms[j]));
+        if (!mn) continue;
+        if (!(contains(mn, "Sim") || contains(mn, "SIM") || contains(mn, "Subscri") ||
+              contains(mn, "Cellular") || contains(mn, "Service") || contains(mn, "Status"))) continue;
+        char lb[240]; unsigned long lu = 0; lb[0] = 0;
+        append(lb, sizeof lb, &lu, "probeCT:   "); append(lb, sizeof lb, &lu, mn);
+        append(lb, sizeof lb, &lu, " ["); 
+        const char *te = p_method_getTypeEncoding(ms[j]);
+        append(lb, sizeof lb, &lu, te ? te : "?");
+        append(lb, sizeof lb, &lu, "]");
+        log_line(lb); budget--;
+      }
+      free(ms);
+    }
+  }
+  free(all);
+}
+
 static void probe_statusbar(void) {
   int count = p_objc_getClassList(0, 0);
   if (count <= 0) return;
@@ -613,6 +652,7 @@ static void arm_telephony(void) {
   append_uint(l, sizeof l, &u, (unsigned long)n);
   log_line(l);
   probe_statusbar();
+  probe_ct();
 }
 
 static void arm_dial_scan(void) {
