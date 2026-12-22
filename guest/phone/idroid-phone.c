@@ -525,19 +525,29 @@ static void *banner_thread(void *arg) {
 // ---- arm everything ----
 static int hook_true(id self, SEL cmd) { (void)self; (void)cmd; return 1; }
 
+static int swz_logged(const char *cls, const char *sel, IMP imp) {
+  int r = swizzle(cls, sel, imp, 1);
+  char lb[200]; unsigned long lu = 0; lb[0] = 0;
+  append(lb, sizeof lb, &lu, "hook "); append(lb, sizeof lb, &lu, cls);
+  append(lb, sizeof lb, &lu, " "); append(lb, sizeof lb, &lu, sel);
+  append(lb, sizeof lb, &lu, " -> "); append_uint(lb, sizeof lb, &lu, (unsigned long)r);
+  log_line(lb);
+  return r;
+}
+
 static void arm_telephony(void) {
   int n = 0;
-  n += swizzle("CTTelephonyNetworkInfo", "subscriberCellularProvider", (IMP)hook_ct_provider, 0);
-  n += swizzle("CTTelephonyNetworkInfo", "serviceSubscriberCellularProviders", (IMP)hook_ct_providers, 0);
-  n += swizzle("CTTelephonyNetworkInfo", "currentRadioAccessTechnology", (IMP)hook_ct_rat, 0);
-  n += swizzle("CTTelephonyNetworkInfo", "currentServiceRadioAccessTechnology", (IMP)hook_ct_rat, 0);
-  n += swizzle("CTTelephonyNetworkInfo", "serviceCurrentRadioAccessTechnology", (IMP)hook_ct_rats, 0);
+  n += swz_logged("CTTelephonyNetworkInfo", "subscriberCellularProvider", (IMP)hook_ct_provider);
+  n += swz_logged("CTTelephonyNetworkInfo", "serviceSubscriberCellularProviders", (IMP)hook_ct_providers);
+  n += swz_logged("CTTelephonyNetworkInfo", "currentRadioAccessTechnology", (IMP)hook_ct_rat);
+  n += swz_logged("CTTelephonyNetworkInfo", "currentServiceRadioAccessTechnology", (IMP)hook_ct_rat);
+  n += swz_logged("CTTelephonyNetworkInfo", "serviceCurrentRadioAccessTechnology", (IMP)hook_ct_rats);
   static const char *caps[] = {
     "supportsTelephonyCalls", "supportsBasebandCalling", "supportsPrimaryCalling",
     "supportsDisplayingTelephonyCalls", "supportsHostingTelephonyCalls", 0 };
   for (int i = 0; caps[i]; i++) n += swizzle_class("TUCallCapabilities", caps[i], (IMP)hook_true);
-  n += swizzle("UIStatusBarSignalStrengthItemView", "_updateWithRaw:bars:enableRSSI:showFailure:useSmallBars:", (IMP)hook_sb_bars, 1);
-  n += swizzle("UIStatusBarServiceItemView", "setServiceString:", (IMP)hook_sb_service, 1);
+  n += swz_logged("UIStatusBarSignalStrengthItemView", "_updateWithRaw:bars:enableRSSI:showFailure:useSmallBars:", (IMP)hook_sb_bars);
+  n += swz_logged("UIStatusBarServiceItemView", "setServiceString:", (IMP)hook_sb_service);
   char l[96]; unsigned long u = 0; l[0] = 0;
   append(l, sizeof l, &u, "telephony presence hooks: ");
   append_uint(l, sizeof l, &u, (unsigned long)n);
