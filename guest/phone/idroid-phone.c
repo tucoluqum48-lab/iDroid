@@ -624,25 +624,67 @@ static unsigned char hook_ct_supportscell(id self, SEL cmd) {
   log_line("ctc supportsCellular called");
   return 1;
 }
+static id ct_array_one(id v) {
+  Class a = p_objc_getClass("NSArray");
+  if (!a || !v) return 0;
+  return ((id (*)(Class, SEL, id))p_objc_msgSend)(a, p_sel_registerName("arrayWithObject:"), v);
+}
+static id ct_make_ctx(void) {
+  Class c = p_objc_getClass("CTXPCServiceSubscriptionContext");
+  if (!c) return 0;
+  id o = ((id (*)(Class, SEL))p_objc_msgSend)(c, p_sel_registerName("alloc"));
+  if (!o) return 0;
+  SEL s = p_sel_registerName("initWithSlot:");
+  if (p_class_getInstanceMethod(c, s)) return ((id (*)(id, SEL, long))p_objc_msgSend)(o, s, 1);
+  return msg0(o, "init");
+}
+static id ct_make_subinfo(void) {
+  Class c = p_objc_getClass("CTXPCServiceSubscriptionInfo");
+  if (!c) return 0;
+  id ctx = ct_make_ctx();
+  if (!ctx) return 0;
+  id arr = ct_array_one(ctx);
+  id o = ((id (*)(Class, SEL))p_objc_msgSend)(c, p_sel_registerName("alloc"));
+  o = msg0(o, "init");
+  if (!o) return 0;
+  ((void (*)(id, SEL, id))p_objc_msgSend)(o, p_sel_registerName("setSubscriptions:"), arr);
+  ((void (*)(id, SEL, id))p_objc_msgSend)(o, p_sel_registerName("setSubscriptionsInUse:"), arr);
+  ((void (*)(id, SEL, id))p_objc_msgSend)(o, p_sel_registerName("setSubscriptionsValid:"), arr);
+  return o;
+}
+static void ct_invoke_blk2(id blk, id a, id b) {
+  if (!blk) return;
+  typedef struct { void *isa; int flags; int reserved; void *invoke; } B;
+  void *inv = ((B *)blk)->invoke;
+  if (inv) ((void (*)(void *, id, id))inv)(blk, a, b);
+}
 static id hook_ct_getsub_err(id self, SEL cmd, id *err) {
-  log_line("ctc getSubscriptionInfoWithError called");
+  id info = ct_make_subinfo();
+  log_line(info ? "ctc getSubscriptionInfoWithError fake dispatched" : "ctc getSubscriptionInfoWithError fake build failed");
+  if (info) { if (err) *err = 0; return info; }
   IMP o = orig_find(self, cmd);
   if (o) return ((id (*)(id, SEL, id *))o)(self, cmd, err);
   return 0;
 }
 static void hook_ct_getsub_blk(id self, SEL cmd, id blk) {
-  log_line("ctc getSubscriptionInfo: called");
+  id info = ct_make_subinfo();
+  log_line(info ? "ctc getSubscriptionInfo: fake dispatched" : "ctc getSubscriptionInfo: fake build failed");
+  if (info) { ct_invoke_blk2(blk, info, 0); return; }
   IMP o = orig_find(self, cmd);
   if (o) ((void (*)(id, SEL, id))o)(self, cmd, blk);
 }
 static id hook_ct_getactive(id self, SEL cmd, id *err) {
-  log_line("ctc getActiveContexts called");
+  id ctx = ct_make_ctx();
+  log_line(ctx ? "ctc getActiveContexts fake array" : "ctc getActiveContexts fake build failed");
+  if (ctx) { if (err) *err = 0; return ct_array_one(ctx); }
   IMP o = orig_find(self, cmd);
   if (o) return ((id (*)(id, SEL, id *))o)(self, cmd, err);
   return 0;
 }
 static void hook_ct_curdata(id self, SEL cmd, id blk) {
-  log_line("ctc getCurrentDataSubscriptionContext called");
+  id ctx = ct_make_ctx();
+  log_line(ctx ? "ctc getCurrentDataSubscriptionContext fake ctx" : "ctc getCurrentDataSubscriptionContext fake build failed");
+  if (ctx) { ct_invoke_blk2(blk, ctx, 0); return; }
   IMP o = orig_find(self, cmd);
   if (o) ((void (*)(id, SEL, id))o)(self, cmd, blk);
 }
