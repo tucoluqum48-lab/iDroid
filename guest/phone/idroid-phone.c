@@ -535,6 +535,51 @@ static int swz_logged(const char *cls, const char *sel, IMP imp) {
   return r;
 }
 
+static void probe_statusbar(void) {
+  int count = p_objc_getClassList(0, 0);
+  if (count <= 0) return;
+  Class *all = (Class *)malloc((unsigned long)count * sizeof(Class));
+  if (!all) return;
+  int got = p_objc_getClassList(all, count);
+  const char *sels[] = { "setServiceString:", "serviceString", "serviceString:", 0 };
+  for (int i = 0; i < got; i++) {
+    const char *cn = p_class_getName(all[i]);
+    if (!cn) continue;
+    if (!(contains(cn, "StatusBar") || contains(cn, "ServiceItem"))) continue;
+    for (int j = 0; sels[j]; j++) {
+      SEL s = p_sel_registerName(sels[j]);
+      Method m = p_class_getInstanceMethod(all[i], s);
+      if (!m) continue;
+      char lb[220]; unsigned long lu = 0; lb[0] = 0;
+      append(lb, sizeof lb, &lu, "probe: "); append(lb, sizeof lb, &lu, cn);
+      append(lb, sizeof lb, &lu, " "); append(lb, sizeof lb, &lu, sels[j]);
+      append(lb, sizeof lb, &lu, " OK");
+      log_line(lb);
+    }
+  }
+  Class c = p_objc_getClass("UIStatusBarServiceItemView");
+  char hb[160]; unsigned long hu = 0; hb[0] = 0;
+  append(hb, sizeof hb, &hu, "probe: UIStatusBarServiceItemView ");
+  append(hb, sizeof hb, &hu, c ? "present" : "absent");
+  log_line(hb);
+  if (c) {
+    unsigned int mc = 0;
+    Method *ms = p_class_copyMethodList(c, &mc);
+    if (ms) {
+      for (unsigned int i = 0; i < mc; i++) {
+        const char *mn = p_sel_getName(p_method_getName(ms[i]));
+        if (!mn) continue;
+        if (!(contains(mn, "ervice") || contains(mn, "tring") || contains(mn, "arrier") || contains(mn, "ignal"))) continue;
+        char lb[200]; unsigned long lu = 0; lb[0] = 0;
+        append(lb, sizeof lb, &lu, "probe:   "); append(lb, sizeof lb, &lu, mn);
+        log_line(lb);
+      }
+      free(ms);
+    }
+  }
+  free(all);
+}
+
 static void arm_telephony(void) {
   int n = 0;
   n += swz_logged("CTTelephonyNetworkInfo", "subscriberCellularProvider", (IMP)hook_ct_provider);
@@ -552,6 +597,7 @@ static void arm_telephony(void) {
   append(l, sizeof l, &u, "telephony presence hooks: ");
   append_uint(l, sizeof l, &u, (unsigned long)n);
   log_line(l);
+  probe_statusbar();
 }
 
 static void arm_dial_scan(void) {
