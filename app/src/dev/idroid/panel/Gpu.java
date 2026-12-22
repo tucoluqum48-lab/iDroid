@@ -895,7 +895,7 @@ final class Gpu {
 
     /** The panel mode closest to {@code target} at the active resolution, never below it when avoidable. */
     static float forcedRate(Context c, int target) {
-        Display d = Device.current(c) == Device.MAC ? MacExternalDisplay.pickDisplay(c) : null;
+        Display d = Device.current(c) == Device.MAC ? ExternalDisplay.pickDisplay(c) : null;
         boolean external = d != null;
         if (d == null) {
             DisplayManager dm = c.getSystemService(DisplayManager.class);
