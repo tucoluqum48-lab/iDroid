@@ -243,7 +243,8 @@ for daemon in \
   build/guest-store/libidroid_store.dylib \
   build/guest-store/idroid-inject.conf \
     build/assets/daemons/libidroid_lock.dylib \
-    build/assets/daemons/libidroid_phone.dylib; do
+    build/assets/daemons/libidroid_phone.dylib \
+    build/assets/daemons/idroid-inject.conf; do
   if [ -f "$daemon" ]; then
     cp "$daemon" "$O/assets/daemons/"
   else
