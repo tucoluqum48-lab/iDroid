@@ -2548,7 +2548,14 @@ void frame_info_tell(uint32_t swap, uint64_t glass_ns, uint64_t lead_ns, uint64_
     // The last beat of the clock the reports so far have kept: of the screen's, as far as it
     // was told, and of one from mach time 0 where none was.
     const uint64_t interval = commpage::kFrequency / hz;
-    when = f.told + (now > f.told ? now - f.told : 0) / interval * interval;
+    const uint64_t elapsed = now > f.told ? now - f.told : 0;
+    // A report without a glass time must not move the beat faster than the screen: telling
+    // every swap of it (the 'now' beat) let the compositor free-run — after a background
+    // resume, while the host tells no glass times, it ran at >120 swaps a second and the
+    // animations and timers it drives "sped up" until the host was back. Tell at most one a
+    // refresh: a swap the compositor no longer has gets no answer, as one it replaced did.
+    if (f.told && elapsed < interval) return;
+    when = f.told + elapsed / interval * interval;
   }
   if (when < f.told) when = f.told;
   f.told = when;
