@@ -725,7 +725,6 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         int32_t v = scope == 1 ? t_iopol[type] : g_iopol[scope][type].load(std::memory_order_relaxed);
         // XNU iOS default for IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES (3) at process scope is OFF (1).
         if (type == 3 && scope != 1 && v == 0) v = 1;
-        memcpy(gp<uint8_t>(a[1]) + 8, &v, 4);
         if (!copy_out(a[1] + 8, &v, 4)) { *out = Sys::fail(d::EFAULT_); return true; }
       } else {
         *out = Sys::fail(d::EINVAL_);
@@ -981,10 +980,12 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     case B_setrlimit:
       *out = Sys::ok();
       return true;
-    case B_sigpending:
-      if (a[0]) memset(gp<uint8_t>(a[0]), 0, 4);
+    case B_sigpending: {
+      const uint32_t pending = guest_sigpending(c.th);
+      if (!copy_out(a[0], &pending, sizeof pending)) { *out = Sys::fail(d::EFAULT_); return true; }
       *out = Sys::ok();
       return true;
+    }
     case B_task_read_for_pid: {
       // sysmond needs task_info, not a task control port.
       auto fail = [&](int err) {
