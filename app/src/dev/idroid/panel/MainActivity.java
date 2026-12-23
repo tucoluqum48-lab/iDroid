@@ -1397,6 +1397,9 @@ public final class MainActivity extends Activity {
         // PanelLink's connect handshake never sends its default (ring=true) ahead
         // of the actual Android ringer mode (#1103).
         startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
+        // Back in front: drop the background hold's media session (the link is process-wide
+        // and stays; BackgroundService.keepAudio gave the notification its media controls).
+        BackgroundService.takeAudio();
         final AudioLink startSound = AudioLink.obtain(AudioLink.socketPath(app));
         sound = startSound;
         syncGuestDisplay();
@@ -1786,6 +1789,9 @@ public final class MainActivity extends Activity {
             inputFocus(false);
         }
         if (volume != null) volume.stop();
+        // Keep playing in the background: hand the live link to BackgroundService, which
+        // gives it a MediaSession (notification/lock-screen/headset media controls).
+        if (sound != null && visible == self) BackgroundService.keepAudio(sound);
         // The audio link is process-wide (AudioLink.obtain) and outlives this Activity:
         // the guest keeps running in the background, so its sound keeps playing after the
         // screen locks. It is stopped when the guest system ends.
