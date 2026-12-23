@@ -1795,7 +1795,10 @@ public final class MainActivity extends Activity {
         // The audio link is process-wide (AudioLink.obtain) and outlives this Activity:
         // the guest keeps running in the background, so its sound keeps playing after the
         // screen locks. It is stopped when the guest system ends.
-        link.stop();
+        // Retire the panel link the way upstream does: stop it and leave a fresh one (a
+        // PanelLink that ran stop() cannot start again — reusing it gave a black screen
+        // on returning to iDroid).
+        stopLink();
         if (homeReady != null) homeReady.stop();
         if (external != null) external.stop();
         hasSyncedRefresh = false;
