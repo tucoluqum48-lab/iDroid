@@ -73,7 +73,8 @@ final class GuestFiles {
         copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
         LockStore.prepareForBoot(c, root);
-        // The HEVC (screen mirroring) and ftvc (mirroring, CarPlay) encoders in H264H7.videoencoder.        // The cache patch mirroring needs is the phone's (tools/fwprep/cache.go).
+        // The HEVC (screen mirroring) and ftvc (mirroring, CarPlay) encoders in H264H7.videoencoder.
+        // The cache patch mirroring needs is the phone's (tools/fwprep/cache.go).
         int videoEncoders = device == Device.PHONE
                 ? copyCached(c, "assets/airplay/", new File(root, "System/Library/VideoEncoders")) : 0;
         if (CarPlay.enabled(c) && videoEncoders == 0) {
@@ -86,7 +87,7 @@ final class GuestFiles {
         // boot without it (off, or a safe boot) runs none of them.
         boolean jobsReady = daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root),
                 device == Device.PHONE ? (islandFill ? "yes" : "no") : null,
-                device == Device.PHONE ? (lockScreen ? "yes" : "no") : null);
+                device == Device.PHONE ? ((lockScreen || LockStore.isEnabled(root)) ? "yes" : "no") : null);
         if (!jobsReady && CarPlay.enabled(c)) {
             Log.w(TAG, "CarPlay disabled for this boot: the guest services could not be prepared");
             CarPlay.stop();
@@ -481,7 +482,6 @@ final class GuestFiles {
             java.util.List<String> command = new java.util.ArrayList<>(
                     java.util.Arrays.asList(fwprep.getPath(), "job", "-root", root.getPath()));
             if (packages) command.add("-packages");
-            command.add("-lockscreen");
             if (CarPlay.enabled(c)) command.add("-carplay");
             if (islandFill != null) {
                 command.add("-island-fill");
