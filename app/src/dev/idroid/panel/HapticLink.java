@@ -41,6 +41,24 @@ final class HapticLink implements Closeable {
     private volatile boolean closed;
     private LocalSocket current;  // guarded by this
 
+    private static HapticLink live;
+
+    /**
+     * The process-wide haptic link: iOS keeps playing haptics (a notification's vibration,
+     * ...) while the panel is in the background, so the link must outlive the Activity, as
+     * AudioLink does. stopLive() is called when the guest system ends.
+     */
+    static synchronized HapticLink obtain(Context c, IntSupplier audioLatencyMs) {
+        if (live != null && live.closed) live = null;
+        if (live == null) live = open(c, audioLatencyMs);
+        return live;
+    }
+
+    static synchronized void stopLive() {
+        if (live != null) live.close();
+        live = null;
+    }
+
     /** Null for macOS (its audio driver has no actuator) or if the socket cannot be made. */
     static HapticLink open(Context c, IntSupplier audioLatencyMs) {
         Device device = Device.current(c);

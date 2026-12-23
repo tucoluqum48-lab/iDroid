@@ -420,6 +420,7 @@ public final class MainActivity extends Activity {
         // Restart: it boots again, and the activity is made again for the new system's links.
         end = restart -> {
             AudioLink.stopLive();
+            HapticLink.stopLive();
             if (!restart) {
                 runOnUiThread(this::finishAndRemoveTask);
                 return;
@@ -1453,7 +1454,7 @@ public final class MainActivity extends Activity {
             if (Kernel.started()) watchBoot(app);
         }, "boot").start();
         if (!isInPictureInPictureMode()) openCameraLink();
-        haptics = HapticLink.open(this, startSound::outputLatencyMs);
+        haptics = HapticLink.obtain(this, startSound::outputLatencyMs);
         volume = new VolumeLink(new java.io.File(Kernel.home(this), "volume.sock").getPath(),
                 this::onGuestVolume, mac ? this::syncMacVolume : this::decideReturn);
         linkDecided = false;  // the answer comes with this connection, before one of its records
@@ -1772,7 +1773,8 @@ public final class MainActivity extends Activity {
         lastDisplayRotationState = -1;
         if (orientationLock != null) orientationLock.stop();
         if (camera != null) camera.pause();
-        if (haptics != null) { haptics.close(); haptics = null; }
+        // HapticLink is process-wide (HapticLink.obtain): it stays open in the background so
+        // a notification's haptic still vibrates; stopLive() is called when the guest ends.
         volumeHandler.removeCallbacks(volumePoll);
         volumeAtHide = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
         panel.sampleFrames();
