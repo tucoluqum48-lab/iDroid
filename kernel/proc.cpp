@@ -547,6 +547,12 @@ bool program_matches(const char* gpath, const char* names) {
   return false;
 }
 
+static std::vector<InjectRule>& inject_rules_storage() {
+  static auto* rules = new std::vector<InjectRule>();
+  return *rules;
+}
+static bool g_inject_loaded = false;
+
 bool only_matches(const char* gpath) {
   return !g_log_only[0] || program_matches(gpath, g_log_only);
 }
@@ -3264,6 +3270,41 @@ int assume_identity(uint32_t uid, uint32_t gid) {
   t_cred.sugid = self().cred.sugid;
   t_assumed_by = self().pid;
   return 0;
+}
+
+void load_inject_conf() {
+  g_inject_loaded = true;
+  auto& rules = inject_rules_storage();
+  rules.clear();
+  char hp[path::kMax];
+  if (path::resolve("/usr/libexec/idroid-inject.conf", true, hp) != 0) return;
+  FILE* f = fopen(hp, "rb");
+  if (!f) return;
+  std::string content;
+  char buf[4096];
+  while (size_t got = fread(buf, 1, sizeof buf, f)) {
+    content.append(buf, got);
+    if (content.size() >= 256 * 1024) break;
+  }
+  fclose(f);
+  rules = parse_inject_conf(content);
+}
+
+std::string match_guest_inject_dylibs(const char* gpath) {
+  if (!gpath || !gpath[0]) return {};
+  if (!g_inject_loaded) load_inject_conf();
+  const auto& rules = inject_rules_storage();
+  if (rules.empty()) return {};
+  return match_inject_dylibs(rules, gpath, [](const char* dylib) {
+    char hp[path::kMax];
+    return path::resolve(dylib, true, hp) == 0 && access(hp, R_OK) == 0;
+  });
+}
+
+bool injected(int32_t pid) {
+  shm::Hold h(g->lock);
+  Proc* p = by_pid(pid ? pid : self().pid);
+  return p && p->injected;
 }
 
 // The Sandbox policy. Profiles are not evaluated here, so nothing is ever denied; what is
