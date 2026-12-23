@@ -845,6 +845,21 @@ uint8_t tweak_daemon(const char* gpath) {
   return 0;
 }
 
+// Per-process hidden paths: the network-identity app (WHClient) carries a Bangcle/Everisk
+// risk SDK that refuses a device with jailbreak traces (Sileo's /var/jb). Keep the rootless
+// bootstrap usable for everything else; only this app's processes see /var/jb as absent.
+static bool hide_jailbreak_from_app(const char* guest) {
+  if (!guest) return false;
+  if (!strstr(self().path, "WHClient.app")) return false;
+  static constexpr std::string_view kHidden[] = {"/private/var/jb", "/var/jb"};
+  const std::string_view g(guest);
+  for (std::string_view h : kHidden) {
+    if (g == h) return true;
+    if (g.size() > h.size() && g.compare(0, h.size(), h) == 0 && g[h.size()] == '/') return true;
+  }
+  return false;
+}
+
 void init_first(int32_t pid) {
   // Keep orphaned host children in this guest system, so its first process can reap
   // them and release their tasks even when their original parent has already exited.
@@ -875,6 +890,7 @@ void init_first(int32_t pid) {
   p.coalition_id[1] = 2;
   p.start_abstime = commpage::absolute_time();
   g_self = 0;
+  path::set_hide_filter(hide_jailbreak_from_app);
 }
 
 int32_t self_pid() { return self().pid; }

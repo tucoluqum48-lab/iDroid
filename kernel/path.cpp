@@ -27,6 +27,7 @@
 
 namespace idroid::path {
 namespace {
+bool (*g_hide_filter)(const char*) = nullptr;
 
 char g_root[kMax];
 char g_shm[kMax + 32];
@@ -213,6 +214,8 @@ static bool direct_lookup(const char* path, size_t n, bool follow_last, char* ho
 #endif
 }
 
+void set_hide_filter(bool (*fn)(const char*)) { g_hide_filter = fn; }
+
 static int resolve_impl(const char* guest, bool follow_last, char* host_out, char* guest_out,
                         const char* base, bool no_link_anywhere,
                         struct stat* st_out, bool* have_st) {
@@ -225,6 +228,7 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
   if (plen == 0) return darwin::ENOENT_;
   memcpy(pending, guest, plen);
   pending[plen] = 0;
+  if (g_hide_filter && pending[0] == '/' && g_hide_filter(pending)) return darwin::ENOENT_;
   if (g_direct_lookup && !no_link_anywhere &&
       direct_lookup(pending, plen, follow_last, tmp, st_out, have_st)) {
     if (guest_out) memcpy(guest_out, pending, plen + 1);
