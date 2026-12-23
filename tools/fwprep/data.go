@@ -159,10 +159,10 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "fwprep: cannot stat SpringBoard managed preferences: %v\n", err)
 			}
-		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, false); err != nil {
+		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(false)); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 		}
-	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, islandFill == "yes" && !isWatch(root)); err != nil {
+	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(islandFill == "yes" && !isWatch(root))); err != nil {
 		fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 	}
 	if err := seedManagedGlobalPrefs(root, isWatch(root)); err != nil {
@@ -732,13 +732,7 @@ func readGuestMetaXattrs(fd int) map[string][]byte {
 
 // syncSpringBoardIslandFill updates SBAlwaysRenderSystemApertureFillOnGPU for `fwprep job`.
 func syncSpringBoardIslandFill(root string, fill bool) error {
-	return syncSpringBoardManagedPrefs(root, false, false, fill)
-}
-
-// syncSpringBoardLockscreen lets the native iOS Lock Screen stay on at boot while
-// leaving the Dynamic Island fill key, and every other managed key, alone.
-func syncSpringBoardLockscreen(root string, lockscreen bool) error {
-	return syncSpringBoardManagedPrefsEx(root, true, lockscreen, false, false)
+	return syncSpringBoardManagedPrefs(root, false, false, &fill)
 }
 
 // syncSpringBoardManagedPrefs updates SpringBoard's managed preferences in place,
@@ -748,11 +742,11 @@ func syncSpringBoardLockscreen(root string, lockscreen bool) error {
 // (fwprep job), missing, empty, or 1-key files left by an earlier build that overwrote
 // this plist recover SBDontLockEver so existing app roots do not stay on the Lock Screen.
 // Corrupt, symlinked, or non-dictionary files are left untouched and reported.
-func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen, fill bool) error {
-	return syncSpringBoardManagedPrefsEx(root, setLockscreen, lockscreen, true, fill)
-}
+func boolPtr(b bool) *bool { return &b }
 
-func syncSpringBoardManagedPrefsEx(root string, setLockscreen, lockscreen, setFill, fill bool) error {
+// A nil fill leaves the Dynamic Island key as it is, so changing only the
+// lock-screen preference does not clear it.
+func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen bool, fill *bool) error {
 	path := filepath.Join(root, springBoardManagedRelPath)
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -763,7 +757,7 @@ func syncSpringBoardManagedPrefsEx(root string, setLockscreen, lockscreen, setFi
 		if !setLockscreen || !lockscreen {
 			doc["SBDontLockEver"] = true
 		}
-		if setFill && fill {
+		if fill != nil && *fill {
 			doc[islandFillKey] = true
 		}
 		if len(doc) == 0 {
@@ -826,16 +820,14 @@ func syncSpringBoardManagedPrefsEx(root string, setLockscreen, lockscreen, setFi
 		doc["SBDontLockEver"] = true
 		changed = true
 	}
-	if setFill {
-		if fill {
-			if v, ok := doc[islandFillKey].(bool); !ok || !v {
-				doc[islandFillKey] = true
-				changed = true
-			}
-		} else if hasFill {
-			delete(doc, islandFillKey)
+	if fill != nil && *fill {
+		if v, ok := doc[islandFillKey].(bool); !ok || !v {
+			doc[islandFillKey] = true
 			changed = true
 		}
+	} else if fill != nil && hasFill {
+		delete(doc, islandFillKey)
+		changed = true
 	}
 	if !changed {
 		return nil
