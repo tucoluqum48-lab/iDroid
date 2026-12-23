@@ -2661,6 +2661,9 @@ struct Swap {
 };
 // How long a swap waits for its picture before it is shown as it is.
 constexpr uint32_t kSwapWaitMs = 1000;
+// A swap left in the queue longer than this is no picture the screen still wants: it is
+// dropped (its signals told) instead of replayed once the display is shown again.
+constexpr uint64_t kSwapStaleNs = 250000000ull;
 
 bool valid_picture_layout(const iosurface::Props& lay) {
   const uint32_t w = static_cast<uint32_t>(lay.width), h = static_cast<uint32_t>(lay.height);
@@ -2967,6 +2970,20 @@ void* show_swaps(void*) {
       for (const SwapEvent& e : shown) gpu::event_signal(e.name, e.value);
       shown.clear();
       continue;
+    }
+    if (swap.queued_ns) {
+      const uint64_t now_ns = frames_now_ns();
+      if (now_ns > swap.queued_ns && now_ns - swap.queued_ns > kSwapStaleNs) {
+        // The display is hidden and paced slowly while the compositor kept drawing, so the
+        // queue filled. Replaying those old swaps at once when the display is back (each
+        // told as on the glass) made the guest's beat race through them — the burst of more
+        // than the screen's refresh a second and the sped-up animations. Let it go instead;
+        // its signals are told as if it was consumed (a swap never on the glass is no
+        // answer to the compositor, as one it replaced gets none).
+        for (const SwapEvent& e : swap.signals) gpu::event_signal(e.name, e.value);
+        if (swap.held) iosurface::unhold(swap.surface);
+        continue;
+      }
     }
     const bool trace_frames = log_on(Log::kFrames);
     const uint64_t taken_ms = trace_frames ? frames_now_ms() : 0;
