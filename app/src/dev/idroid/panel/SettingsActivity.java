@@ -214,10 +214,6 @@ public final class SettingsActivity extends Activity {
         // and re-apply the query when returning, instead of serving the old results.
         if (resumedOnce && page == Page.MAIN) {
             buildSearchIndex();
-        LinearLayout ultraGroup = group(null);
-        ui.leadingRow(ultraGroup, R.drawable.ic_ui_home_controls, 0xFFFF2D55,
-                "iDroid Ultra", "强制 120 帧 · Root 增强 · 隐私绿点 · 手势盾 · 机型伪装", null,
-                v -> startActivity(new android.content.Intent(this, UltraActivity.class)));
             filterHome(homeQuery);
         }
         resumedOnce = true;
@@ -806,6 +802,10 @@ public final class SettingsActivity extends Activity {
                 getString(R.string.settings_shutdown_all),
                 getString(R.string.settings_shutdown_all_detail), null,
                 v -> confirmShutdownAll());
+        g = group(null);
+        ui.leadingRow(g, R.drawable.ic_ui_home_controls, 0xFFFF2D55,
+                "iDroid Ultra", "强制 120 帧 · Root 增强 · 隐私绿点 · 手势盾 · 机型伪装", null,
+                v -> startActivity(new android.content.Intent(this, UltraActivity.class)));
 
         homeResults = group(null);
         homeResults.setVisibility(View.GONE);
