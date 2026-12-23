@@ -166,11 +166,15 @@ final class UltraRoot {
         SharedPreferences p = UltraPrefs.prefs(c);
         boolean want = UltraPrefs.hidePrivacyDot(c);
         if (!want) {
+            boolean wasOn = p.getBoolean("privacy_rro_wanted", false)
+                    || p.getBoolean("privacy_rro_installed", false)
+                    || p.getBoolean("privacy_lsp_done", false);
             RootShell.run("settings put global idroid_privacy_hide 0 >/dev/null 2>&1; "
                     + "cmd device_config put privacy camera_mic_icons_enabled true >/dev/null 2>&1; "
                     + "cmd device_config put privacy media_projection_indicators_enabled true >/dev/null 2>&1; "
                     + "cmd overlay disable --user 0 dev.idroid.ultra.privacy >/dev/null 2>&1; "
-                    + "pkill -f com.android.systemui 2>/dev/null; true", 7000);
+                    + (wasOn ? "pkill -f com.android.systemui 2>/dev/null; " : "")
+                    + "true", 7000);
             p.edit().putBoolean("privacy_rro_wanted", false).apply();
             return "隐私绿点已恢复显示";
         }
@@ -204,13 +208,19 @@ final class UltraRoot {
         }
 
         // 3. Embedded classic Xposed module, auto-added to LSPosed/Vector scope SystemUI.
-        String lsp = "NO_LSPOSED";
-        try { lsp = LsposedPrivacy.enable(c); } catch (Throwable e) { lsp = "LSPOSED_ERR:" + e.getMessage(); Log.w(TAG, "LSPosed", e); }
-        if (lsp.startsWith("LSPOSED_ENABLED")) out.append(" · LSPosed 模块已启用并重启 SystemUI");
-        else if (lsp.startsWith("LSPOSED_LIST")) out.append(" · 已写入 LSPosed modules.list（需重启手机加载）");
-        else if (lsp.startsWith("LSPOSED_DB")) out.append(" · LSPosed 数据库不兼容，已写 modules.list（请在 LSPosed 里勾选本应用并重启）");
-        else if (lsp.startsWith("NO_LSPOSED")) out.append(" · 未检测到 LSPosed（RRO/DeviceConfig 已启用；启用 LSPosed 后模块自动生效）");
-        else out.append(" · ").append(lsp);
+        if (p.getBoolean("privacy_lsp_done", false)) {
+            out.append(" · LSPosed 模块已启用");
+        } else {
+            String lsp = "NO_LSPOSED";
+            try { lsp = LsposedPrivacy.enable(c); } catch (Throwable e) { lsp = "LSPOSED_ERR:" + e.getMessage(); Log.w(TAG, "LSPosed", e); }
+            if (lsp.startsWith("LSPOSED_ENABLED")) {
+                out.append(" · LSPosed 模块已启用并重启 SystemUI");
+                p.edit().putBoolean("privacy_lsp_done", true).apply();
+            } else if (lsp.startsWith("LSPOSED_LIST")) out.append(" · 已写入 LSPosed modules.list（需重启手机加载）");
+            else if (lsp.startsWith("LSPOSED_DB")) out.append(" · LSPosed 数据库不兼容，已写 modules.list（请在 LSPosed 里勾选本应用并重启）");
+            else if (lsp.startsWith("NO_LSPOSED")) out.append(" · 未检测到 LSPosed（RRO/DeviceConfig 已启用；启用 LSPosed 后模块自动生效）");
+            else out.append(" · ").append(lsp);
+        }
 
         // 4. Restart SystemUI once if the RRO was newly enabled or LSPosed isn't handling it.
         if (rro && !was) RootShell.run("pkill -f com.android.systemui 2>/dev/null; true", 3000);
