@@ -1443,7 +1443,7 @@ static void hook_settings_classes(void) {
   hook_faceid_enroll_entry();
   dump_pearl_classes();
   arm_pearl_enroll();
-  arm_bk_identity_hooks();
+  // BKDevice fake-identity hooks removed: returning a fake BKIdentity crashed Settings.
   c = objc_getClass("PSUIPasscodeLockController");
   if (c) {
     install_method(c, "isPasscodeSet", (IMP)hook_isPasscodeSetPref, 0);

@@ -1031,10 +1031,9 @@ func readDeviceTree(path string) (*dtNode, []byte, error) {
 		}
 	}
 	dt, err := parseDT(b)
-	// TEMP TEST: model spoof disabled to check whether it broke the camera.
-	// if err == nil {
-	// 	spoofDeviceTree(dt)
-	// }
+	if err == nil {
+		spoofDeviceTree(dt)
+	}
 	return dt, raw, err
 }
 
@@ -1083,7 +1082,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "24\n"
+const registryVersion = "25\n"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
