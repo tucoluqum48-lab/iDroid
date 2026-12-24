@@ -1324,14 +1324,14 @@ static id fake_identity_array(void) {
 static id hook_bk_identities_with_error(id self, SEL cmd, id *err) {
   (void)self; (void)cmd;
   if (err) *err = 0;
-  log_msg("BKDevice: identitiesWithError -> [fake identity]");
-  return fake_identity_array();
+  log_msg("BKDevice: identitiesWithError -> nil (dump only)");
+  return 0;
 }
 static id hook_bk_identities_user_error(id self, SEL cmd, int user, id *err) {
   (void)self; (void)cmd; (void)user;
   if (err) *err = 0;
-  log_msg("BKDevice: identitiesForUser:error -> [fake identity]");
-  return fake_identity_array();
+  log_msg("BKDevice: identitiesForUser:error -> nil (dump only)");
+  return 0;
 }
 static int hook_bk_max_identity(id self, SEL cmd, id *err) {
   (void)self; (void)cmd;
@@ -1360,7 +1360,7 @@ static void dump_pearl_classes(void) {
   static const char *names[] = {"BKUIPearlEnrollViewController", "BKUIPearlEnrollController",
       "BKUIPearlEnrollView", "BiometricKitUIEnrollViewController", "BFFFaceIDViewController",
       "BFFFinishSetupFaceIDController", "BKDevice", "BKDeviceManager", "BKDevicePearl",
-      "BiometricKit", "BiometricKitXPCClient", 0};
+      "BiometricKit", "BiometricKitXPCClient", "BKIdentity", "BiometricKitIdentity", 0};
   for (int i = 0; names[i]; i++) log_methods_of_class(names[i]);
 }
 
