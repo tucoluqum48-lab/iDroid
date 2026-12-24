@@ -1276,6 +1276,7 @@ public final class MainActivity extends Activity {
         bluetooth.focus(hasWindowFocus() && !isInPictureInPictureMode());
         syncGuestDisplay();
         syncDisplayRefreshRate();
+        if (UltraPrefs.clipSync(this) && !mac) UltraClipSync.start(this);
         if (quickActions != null) quickActions.setActive(!isInPictureInPictureMode());
         if (mic != null) mic.focus(hasWindowFocus() && !isInPictureInPictureMode());
         if (mac && panel != null) panel.reloadMacPrefs();
@@ -1314,6 +1315,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        UltraClipSync.stop();
         pinAttemptedThisResume = false;
         ultraHandler.removeCallbacks(ultraGuard);
         GestureShield.onPause();

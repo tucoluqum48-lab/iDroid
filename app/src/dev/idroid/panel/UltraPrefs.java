@@ -50,6 +50,10 @@ final class UltraPrefs {
         return hz;
     }
 
+    static boolean clipSync(Context c) {
+        return prefs(c).getBoolean("clip_sync", true);
+    }
+
     static boolean refreshGuard(Context c) {
         return prefs(c).getBoolean("refresh_guard", true);
     }

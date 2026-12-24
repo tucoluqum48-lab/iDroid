@@ -76,6 +76,9 @@ extern void dispatch_async_f(void *queue, void *context, void (*work)(void *));
 #define REFRESH_REQ LOCK_DIR "/lock-refresh-request"
 #define FAIL_COUNT LOCK_DIR "/lock-fail-count"
 #define HOOK_LOG LOCK_DIR "/lock-hook.log"
+#define CLIP_ANDROID LOCK_DIR "/clip-android"
+#define CLIP_ANDROID_ACK LOCK_DIR "/clip-android.ack"
+#define CLIP_IOS LOCK_DIR "/clip-ios"
 
 static void *p_objc_msgSend = 0;
 static void resolve_runtime(void) {
@@ -1887,6 +1890,49 @@ static void log_method_types(const char *clsname) {
   free(ms);
 }
 
+// ---------- clipboard bridge (SpringBoard): Android <-> iOS pasteboard ----------
+static void *clip_thread(void *arg) {
+  (void)arg;
+  if (!objc_getClass("SBLockScreenManager")) return 0;  // SpringBoard only
+  resolve_runtime();
+  Class pbcls = objc_getClass("UIPasteboard");
+  if (!pbcls || !p_objc_msgSend) return 0;
+  char applied[8192] = {0};
+  char seen[8192] = {0};
+  char buf[8192];
+  log_msg("clip: bridge started");
+  for (;;) {
+    usleep(300000);
+    // Android -> iOS: clip-android file -> UIPasteboard
+    if (read_file(CLIP_ANDROID, buf, sizeof buf) > 0 && buf[0] && !seq(buf, applied)) {
+      id pb = ((id (*)(id, SEL))p_objc_msgSend)((id)pbcls, sel_registerName("generalPasteboard"));
+      if (pb) {
+        id s = ns_string(buf);
+        if (s) ((void (*)(id, SEL, id))p_objc_msgSend)(pb, sel_registerName("setString:"), s);
+        unsigned long l = slen(buf);
+        if (l > sizeof applied - 1) l = sizeof applied - 1;
+        bcopy_(applied, buf, l + 1);
+        bcopy_(seen, buf, l + 1);
+        write_atomic(CLIP_ANDROID_ACK, buf);
+        log_msg("clip: android -> ios applied");
+      }
+    }
+    // iOS -> Android: UIPasteboard -> clip-ios file
+    id pb2 = ((id (*)(id, SEL))p_objc_msgSend)((id)pbcls, sel_registerName("generalPasteboard"));
+    if (pb2) {
+      id s2 = ((id (*)(id, SEL))p_objc_msgSend)(pb2, sel_registerName("string"));
+      const char *u = s2 ? ns_utf8(s2) : 0;
+      if (u && *u && !seq(u, seen) && slen(u) < sizeof seen) {
+        unsigned long l = slen(u);
+        bcopy_(seen, u, l + 1);
+        write_atomic(CLIP_IOS, u);
+        log_msg("clip: ios -> android written");
+      }
+    }
+  }
+  return 0;
+}
+
 static void *late_init_thread(void *arg) {
   (void)arg;
   sleep(2);
@@ -1915,6 +1961,7 @@ static void *late_init_thread(void *arg) {
   unsigned long th = 0;
   if (pthread_create(&th, 0, control_thread, 0) == 0) pthread_detach(th);
   if (pthread_create(&th, 0, face_thread, 0) == 0) pthread_detach(th);
+  if (pthread_create(&th, 0, clip_thread, 0) == 0) pthread_detach(th);
   log_msg("libidroid_lock armed");
   return 0;
 }

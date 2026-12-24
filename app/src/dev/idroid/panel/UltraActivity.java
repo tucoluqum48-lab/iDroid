@@ -356,6 +356,13 @@ public final class UltraActivity extends Activity {
             toast("已挂载：打开 iOS「文件」→ Android → 内部存储");
             body.postDelayed(this::render, 700);
         });
+        ui.switchRow(gallery, "剪贴板双向同步（自动）", "安卓复制的文字 iOS 可直接粘贴；iOS 复制的文字安卓也能粘贴（iDroid 在前台时生效）",
+                UltraPrefs.clipSync(this), (b, on) -> {
+                    prefs.edit().putBoolean("clip_sync", on).apply();
+                    if (on) UltraClipSync.start(this); else UltraClipSync.stop();
+                    toast(on ? "剪贴板双向同步已开启" : "剪贴板双向同步已关闭");
+                    render();
+                });
         ui.switchRow(gallery, "同步视频（占用更多存储）", "同步到 iOS 照片目录时是否也复制视频文件；关闭则只同步照片",
                 GalleryBridge.syncVideo(this), (b, on) -> {
                     GalleryBridge.setSyncVideo(getApplicationContext(), on);
