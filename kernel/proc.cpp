@@ -852,13 +852,21 @@ uint8_t tweak_daemon(const char* gpath) {
 static bool hide_jailbreak_from_app(const char* guest) {
   if (!guest) return false;
   const char* exe = self().path;
-  if (self().tweak_injected) return false;
   if (!strncmp(exe, "/var/jb/", 8) || !strncmp(exe, "/private/var/jb/", 16)) return false;
   static constexpr const char* kVisible[] = {"Sileo.app", "Universal120FPSSelector.app", "launchd"};
   for (const char* v : kVisible)
     if (strstr(exe, v)) return false;
-  static constexpr std::string_view kHidden[] = {"/private/var/jb", "/var/jb"};
   const std::string_view g(guest);
+  if (self().tweak_injected) {
+    // A process a tweak was injected into must read the injector and the tweaks it loads
+    // (all under /var/jb); the rest of the bootstrap stays hidden from it too.
+    static constexpr std::string_view kAllowed[] = {
+        "/var/jb/usr/lib/ellekit", "/private/var/jb/usr/lib/ellekit",
+        "/var/jb/usr/lib/TweakInject", "/private/var/jb/usr/lib/TweakInject"};
+    for (std::string_view a : kAllowed)
+      if (g.size() >= a.size() && g.compare(0, a.size(), a) == 0) return false;
+  }
+  static constexpr std::string_view kHidden[] = {"/private/var/jb", "/var/jb"};
   for (std::string_view h : kHidden) {
     if (g == h) return true;
     if (g.size() > h.size() && g.compare(0, h.size(), h) == 0 && g[h.size()] == '/') return true;
@@ -1464,6 +1472,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
     const bool daemon_target =
         daemon && g->tweak_daemons[daemon - 1].crashes.load(std::memory_order_acquire) < kTweakDaemonCrashes;
     if (tweaks_opt_in && !safe_mode_env && !safe_mode_active && (is_tweak_target(path_buf) || daemon_target) &&
+        !strstr(path_buf, "WHClient.app") &&
         !host_exists("/var/mobile/.eksafemode") &&
         !host_exists("/var/jb/var/mobile/.eksafemode") &&
         !host_exists("/var/jb/usr/lib/ellekit/.safemode")) {
