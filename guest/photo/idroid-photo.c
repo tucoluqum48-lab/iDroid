@@ -207,9 +207,16 @@ static int import_one(id lib, const char *path) {
 
 static void *photo_thread(void *arg) {
   (void)arg;
-  if (!objc_getClass("SBLockScreenManager")) return 0;  // SpringBoard only (Photos app is in multi-library mode)
   p_msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
   if (!p_msg) return 0;
+  {  // SpringBoard only: the Photos app is in multi-library mode and Settings must not load it
+    Class nbc = (Class)objc_getClass("NSBundle");
+    if (!nbc) return 0;
+    id bdl = ((id (*)(id, SEL))p_msg)((id)nbc, sel_registerName("mainBundle"));
+    id bid = bdl ? ((id (*)(id, SEL))p_msg)(bdl, sel_registerName("bundleIdentifier")) : 0;
+    const char *s2 = bid ? ((const char *(*)(id, SEL))p_msg)(bid, sel_registerName("UTF8String")) : 0;
+    if (!s2 || !seq(s2, "com.apple.springboard")) return 0;
+  }
   if (!setup_block()) { log_line("photo: no blocks runtime"); return 0; }
   Class pb = (Class)objc_getClass("PHPhotoLibrary");
   if (!pb) { log_line("photo: no PHPhotoLibrary"); return 0; }
