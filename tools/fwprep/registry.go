@@ -204,7 +204,7 @@ var fills = map[string][]byte{
 	"mlb-serial-number":       []byte("C07D27000000000AB\x00"),
 	"region-info":             []byte("CH/A\x00"),
 	"model-number":            []byte("MPUX3\x00"),
-	"regulatory-model-number": []byte("A2649\x00"),
+	"regulatory-model-number": []byte("A3718\x00"),
 	"config-number":           make([]byte, 16),
 	"unique-chip-id":          u64(0x001A2B3C4D5E6F70),
 	"chip-id":                 u32(0x8110),
@@ -1031,7 +1031,38 @@ func readDeviceTree(path string) (*dtNode, []byte, error) {
 		}
 	}
 	dt, err := parseDT(b)
+	if err == nil {
+		spoofDeviceTree(dt)
+	}
 	return dt, raw, err
+}
+
+// The spoofed phone identity (Ultra's model spoof): the phone's firmware DeviceTree names the
+// iPhone 14 Plus (iPhone14,7 / D27AP). Rewrite the identity-bearing values after parsing so
+// the registry, MobileGestalt and 关于本机 agree with the kernel's --spoof-model (iPhone19,3),
+// the model UltraPrefs.MODELS carries as iPhone 18 Pro Max. Other props keep their firmware
+// values.
+var spoofedDeviceStrings = map[string]string{
+	"iPhone14,7\x00":                   "iPhone19,3\x00",
+	"iPhone14,5\x00":                   "iPhone19,3\x00",
+	"D27AP\x00":                        "D98AP\x00",
+	"D27\x00":                          "D98\x00",
+	"iPhone 14\x00":                    "iPhone 18 Pro Max\x00",
+	"D27AP\x00iPhone14,7\x00AppleARM\x00": "D98AP\x00iPhone19,3\x00AppleARM\x00",
+}
+
+func spoofDeviceTree(n *dtNode) {
+	if n == nil {
+		return
+	}
+	for i := range n.props {
+		if to, ok := spoofedDeviceStrings[string(n.props[i].value)]; ok {
+			n.props[i].value = []byte(to)
+		}
+	}
+	for _, c := range n.children {
+		spoofDeviceTree(c)
+	}
 }
 
 // makeRegistry turns the device's DeviceTree (an IM4P, or its payload) into registry.bin.
@@ -1051,7 +1082,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "21\n"
+const registryVersion = "22\n"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
