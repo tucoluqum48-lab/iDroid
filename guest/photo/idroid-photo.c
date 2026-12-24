@@ -134,9 +134,16 @@ static void changes_invoke(void *blk) {
   if (!rq || !p_msg) return;
   id req = ((id (*)(id, SEL))p_msg)((id)rq, sel_registerName("creationRequestForAsset"));
   if (!req) return;
-  if (g_cur_name) ((void (*)(id, SEL, id))p_msg)(req, sel_registerName("setOriginalFilename:"), g_cur_name);
+  id opts = 0;
+  Class oc = (Class)objc_getClass("PHAssetResourceCreationOptions");
+  if (oc) {
+    id alloc = ((id (*)(id, SEL))p_msg)((id)oc, sel_registerName("alloc"));
+    if (alloc) opts = ((id (*)(id, SEL))p_msg)(alloc, sel_registerName("init"));
+    if (opts && g_cur_name)
+      ((void (*)(id, SEL, id))p_msg)(opts, sel_registerName("setOriginalFilename:"), g_cur_name);
+  }
   ((void (*)(id, SEL, long, id, id))p_msg)(req, sel_registerName("addResourceWithType:fileURL:options:"),
-                                            g_cur_type, g_cur_url, (id)0);
+                                            g_cur_type, g_cur_url, opts);
 }
 
 static int setup_block(void) {
@@ -206,8 +213,6 @@ static void *photo_thread(void *arg) {
   if (!setup_block()) { log_line("photo: no blocks runtime"); return 0; }
   Class pb = (Class)objc_getClass("PHPhotoLibrary");
   if (!pb) { log_line("photo: no PHPhotoLibrary"); return 0; }
-  log_methods(pb, "PHPhotoLibrary instance");
-  log_methods(object_getClass((id)pb), "PHPhotoLibrary class");
   log_line("photo: thread started (SpringBoard)");
   static char buf[65536];
   static char job[128];
