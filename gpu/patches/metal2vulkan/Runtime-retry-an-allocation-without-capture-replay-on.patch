@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a <a@b>
+Date: Thu, 24 Dec 2026 19:04:09 +0000
+Subject: [PATCH] Runtime: retry one allocation without the capture-replay flag
+ on VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS
+
+On an Adreno 840 the capture-replay allocation can be refused with
+VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS (issue #4826). Rather than turning capture/replay off
+for every allocation (which fixed the refusal but hung a GPU request in Settings), keep it and
+retry that one allocation without the flag (no opaque address is read for it).
+---
+ crates/metal2vulkan-runtime/src/memory.rs | 28 +++++++++++++++++++++--
+ 1 file changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index c472fae4a04dfebfb95ff83e0284c44b1206930e..9f33972afe34e57ed16b1aca1e0cf9a87eec8711 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -4619,6 +4619,29 @@ fn make_allocation(
+     site: Option<Site>,
+     id: AllocationId,
+     replay: Option<Opaque>,
++) -> Result<Allocation, Error> {
++    let result = make_allocation_with(core, class, len, site, id, replay, true);
++    if let Err(error) = &result {
++        // A driver may refuse an allocation made with the capture-replay flag on a device that
++        // reports bufferDeviceAddressCaptureReplay (Qualcomm, #4826): retry this one without it.
++        if replay.is_none()
++            && core.capture_replay.is_ok()
++            && matches!(error, Error::Vulkan { call, result } if *call == "vkAllocateMemory" && *result == vk::Result::ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS)
++        {
++            return make_allocation_with(core, class, len, site, id, None, false);
++        }
++    }
++    result
++}
++
++fn make_allocation_with(
++    core: &Core,
++    class: MemoryClass,
++    len: u64,
++    site: Option<Site>,
++    id: AllocationId,
++    replay: Option<Opaque>,
++    allow_capture_replay: bool,
+ ) -> Result<Allocation, Error> {
+     let device = &core.device;
+     let asked = replay.unwrap_or_default();
+@@ -4626,7 +4649,8 @@ fn make_allocation(
+         vk::BufferOpaqueCaptureAddressCreateInfo::default().opaque_capture_address(asked.buffer);
+     let mut memory_at =
+         vk::MemoryOpaqueCaptureAddressAllocateInfo::default().opaque_capture_address(asked.memory);
+-    let (create, allocate) = match core.capture_replay.is_ok() {
++    let capture_replay = allow_capture_replay && core.capture_replay.is_ok();
++    let (create, allocate) = match capture_replay {
+         true => (crate::replay::POOL_BUFFER, crate::replay::POOL_MEMORY),
+         false => Default::default(),
+     };
+@@ -4715,7 +4739,7 @@ fn make_allocation(
+     {
+         allocation.address += core.placed_past;
+     }
+-    if core.capture_replay.is_ok() {
++    if capture_replay {
+         let from = vk::DeviceMemoryOpaqueCaptureAddressInfo::default().memory(memory);
+         // SAFETY: `bufferDeviceAddress` (the floor's) and `bufferDeviceAddressCaptureReplay`
+         // (`Core::capture_replay`) are enabled, the device has one physical device, the buffer is
