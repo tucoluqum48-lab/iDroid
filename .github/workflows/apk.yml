@@ -232,6 +232,12 @@ jobs:
         run: |
           tar -xf build/ios/ios.tar -C build
           tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
+          # Older kept ios parts may predate guest-cellular; the daemon from upstream's ios build is committed instead.
+          if [ ! -f build/guest-cellular/idroid-cellular ]; then
+            mkdir -p build/guest-cellular
+            cp guest/cellular/idroid-cellular build/guest-cellular/idroid-cellular
+            chmod 755 build/guest-cellular/idroid-cellular
+          fi
 
       - uses: actions/cache@v6
         with:

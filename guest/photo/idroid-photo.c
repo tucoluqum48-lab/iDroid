@@ -12,6 +12,12 @@ typedef void *Class;
 extern void *objc_getClass(const char *name);
 extern SEL sel_registerName(const char *name);
 extern void *dlsym(void *handle, const char *symbol);
+typedef void *Method;
+extern Method *class_copyMethodList(Class cls, unsigned int *outCount);
+extern SEL method_getName(Method m);
+extern const char *sel_getName(SEL sel);
+extern Class object_getClass(id obj);
+extern void free(void *p);
 extern int open(const char *path, int flags, ...);
 extern long read(int fd, void *buf, unsigned long len);
 extern long write(int fd, const void *buf, unsigned long len);
@@ -89,6 +95,25 @@ static void log_line(const char *msg) {
   write(fd, msg, (long)slen(msg));
   write(fd, "\n", 1);
   close(fd);
+}
+
+// ---------- diagnostics: list a class's methods in the import log ----------
+static void log_methods(Class cls, const char *label) {
+  if (!cls) return;
+  unsigned int n = 0;
+  Method *ms = class_copyMethodList(cls, &n);
+  char hdr[240]; unsigned long hl = 0;
+  hdr[0] = 0;
+  append(hdr, sizeof hdr, &hl, "photo: dump ");
+  append(hdr, sizeof hdr, &hl, label);
+  append(hdr, sizeof hdr, &hl, " methods=");
+  append_uint(hdr, sizeof hdr, &hl, (unsigned long)n);
+  log_line(hdr);
+  for (unsigned int i = 0; i < n && ms; i++) {
+    const char *nm = sel_getName(method_getName(ms[i]));
+    if (nm) log_line(nm);
+  }
+  if (ms) free(ms);
 }
 
 // ---------- blocks (hand-built global block for the changes closure) ----------
@@ -175,12 +200,15 @@ static int import_one(id lib, const char *path) {
 
 static void *photo_thread(void *arg) {
   (void)arg;
+  if (!objc_getClass("SBLockScreenManager")) return 0;  // SpringBoard only (Photos app is in multi-library mode)
   p_msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
   if (!p_msg) return 0;
   if (!setup_block()) { log_line("photo: no blocks runtime"); return 0; }
   Class pb = (Class)objc_getClass("PHPhotoLibrary");
   if (!pb) { log_line("photo: no PHPhotoLibrary"); return 0; }
-  log_line("photo: thread started");
+  log_methods(pb, "PHPhotoLibrary instance");
+  log_methods(object_getClass((id)pb), "PHPhotoLibrary class");
+  log_line("photo: thread started (SpringBoard)");
   static char buf[65536];
   static char job[128];
   for (;;) {
