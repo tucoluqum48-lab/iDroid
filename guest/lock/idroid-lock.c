@@ -1282,11 +1282,18 @@ static void hook_pearl_startEnroll(id self, SEL cmd) {
   set_face_flags(1, 1);
   log_msg("pearl enroll: startEnroll -> simulated success");
   resolve_runtime();
+  SEL dsel = sel_registerName("delegate");
+  id dlg = p_objc_msgSend ? ((id (*)(id, SEL))p_objc_msgSend)(self, dsel) : 0;
+  SEL fsel = sel_registerName("pearlEnrollViewController:finishedEnrollWithError:");
+  if (dlg && object_getClass(dlg) && class_respondsToSelector(object_getClass(dlg), fsel)) {
+    log_msg("pearl enroll: calling delegate pearlEnrollViewController:finishedEnrollWithError:nil");
+    ((void (*)(id, SEL, id, id))p_objc_msgSend)(dlg, fsel, self, 0);
+    return;
+  }
+  log_msg("pearl enroll: delegate sel missing, endEnrollFlowWithError fallback");
   SEL s = sel_registerName("endEnrollFlowWithError:");
   if (p_objc_msgSend && object_getClass(self) && class_respondsToSelector(object_getClass(self), s)) {
     ((void (*)(id, SEL, id))p_objc_msgSend)(self, s, 0);
-  } else {
-    log_msg("pearl enroll: endEnrollFlowWithError: not found");
   }
 }
 static void arm_pearl_enroll(void) {
