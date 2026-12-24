@@ -1305,17 +1305,40 @@ static void arm_pearl_enroll(void) {
   append_uint(l, sizeof l, &u, (unsigned long)n);
   log_msg(l);
 }
-static id make_fake_identity(void) {
+static void set_obj_prop(id obj, const char *sel, id val) {
+  if (!obj || !val) return;
+  SEL s = sel_registerName(sel);
+  if (class_respondsToSelector(object_getClass(obj), s))
+    ((void (*)(id, SEL, id))p_objc_msgSend)(obj, s, val);
+}
+static id make_fake_identity(id device) {
   resolve_runtime();
   Class c = objc_getClass("BKIdentity");
   if (!c) c = objc_getClass("BiometricKitIdentity");
   if (!c) return 0;
   id obj = ((id (*)(id, SEL))p_objc_msgSend)((id)c, sel_registerName("alloc"));
   if (obj) obj = ((id (*)(id, SEL))p_objc_msgSend)(obj, sel_registerName("init"));
+  if (!obj) return 0;
+  Class nuuid = objc_getClass("NSUUID");
+  if (nuuid) {
+    id u = ((id (*)(id, SEL))p_objc_msgSend)((id)nuuid, sel_registerName("UUID"));
+    set_obj_prop(obj, "setUuid:", u);
+  }
+  id name = ns_string("Face ID");
+  if (name) set_obj_prop(obj, "setName:", name);
+  Class nsdate = objc_getClass("NSDate");
+  if (nsdate) {
+    id d = ((id (*)(id, SEL))p_objc_msgSend)((id)nsdate, sel_registerName("date"));
+    set_obj_prop(obj, "setCreationTime:", d);
+  }
+  if (device) set_obj_prop(obj, "setDevice:", device);
+  SEL su = sel_registerName("setUserID:");
+  if (class_respondsToSelector(object_getClass(obj), su))
+    ((void (*)(id, SEL, long))p_objc_msgSend)(obj, su, 0);
   return obj;
 }
-static id fake_identity_array(void) {
-  id ident = make_fake_identity();
+static id fake_identity_array(id device) {
+  id ident = make_fake_identity(device);
   if (!ident) return 0;
   Class arr = objc_getClass("NSArray");
   if (!arr) return 0;
@@ -1324,14 +1347,22 @@ static id fake_identity_array(void) {
 static id hook_bk_identities_with_error(id self, SEL cmd, id *err) {
   (void)self; (void)cmd;
   if (err) *err = 0;
-  log_msg("BKDevice: identitiesWithError -> nil (dump only)");
-  return 0;
+  id ident = make_fake_identity(self);
+  log_msg(ident ? "BKDevice: identitiesWithError -> [fake identity with props]" : "BKDevice: identitiesWithError -> fake identity failed");
+  if (!ident) return 0;
+  Class arr = objc_getClass("NSArray");
+  if (!arr) return 0;
+  return ((id (*)(id, SEL, id))p_objc_msgSend)((id)arr, sel_registerName("arrayWithObject:"), ident);
 }
 static id hook_bk_identities_user_error(id self, SEL cmd, int user, id *err) {
   (void)self; (void)cmd; (void)user;
   if (err) *err = 0;
-  log_msg("BKDevice: identitiesForUser:error -> nil (dump only)");
-  return 0;
+  id ident = make_fake_identity(self);
+  log_msg(ident ? "BKDevice: identitiesForUser:error -> [fake identity with props]" : "BKDevice: identitiesForUser:error -> fake identity failed");
+  if (!ident) return 0;
+  Class arr = objc_getClass("NSArray");
+  if (!arr) return 0;
+  return ((id (*)(id, SEL, id))p_objc_msgSend)((id)arr, sel_registerName("arrayWithObject:"), ident);
 }
 static int hook_bk_max_identity(id self, SEL cmd, id *err) {
   (void)self; (void)cmd;
