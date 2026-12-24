@@ -1308,7 +1308,8 @@ static void arm_pearl_enroll(void) {
 static void dump_pearl_classes(void) {
   static const char *names[] = {"BKUIPearlEnrollViewController", "BKUIPearlEnrollController",
       "BKUIPearlEnrollView", "BiometricKitUIEnrollViewController", "BFFFaceIDViewController",
-      "BFFFinishSetupFaceIDController", 0};
+      "BFFFinishSetupFaceIDController", "BKDevice", "BKDeviceManager", "BKDevicePearl",
+      "BiometricKit", "BiometricKitXPCClient", 0};
   for (int i = 0; names[i]; i++) log_methods_of_class(names[i]);
 }
 
