@@ -10,7 +10,7 @@ final class PhoneDisplay {
     // 360 pt at 3x is 1080 pixels wide: on the many 1080 x 2340 (19.5:9) phones, such as the
     // Galaxy A56, the tall-screen height below makes it exactly the panel's resolution, so iOS
     // draws no more pixels than the screen has. kernel/identity.cpp accepts the same widths.
-    static final int[] WIDTHS = {320, 346, 360, 390, 406, 411, 460, 520};
+    static final int[] WIDTHS = {320, 346, 360, 390, 406, 411, 460, 480, 520};
     private final int shortSide, longSide, usableHeight;
     private final boolean fillTall;
     final int requestedWidth, points, quality, scale, width, height;
