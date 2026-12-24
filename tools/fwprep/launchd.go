@@ -19,7 +19,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v40\n"
+const launchdPruneVersion = "p1-2-v39\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -36,9 +36,9 @@ const (
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
 // Apple Watch/Vision companion services, always-crashing daemons, background telemetry /
-// proactive / Duet schedulers, and non-essential system services (Siri/AI,
-// cellular/telephony, iCloud/Apple ID/Store/Wallet, Find My/Health, Screen Time/MDM,
-// Continuity/AirDrop, widgets/Spotlight) that no foreground iOS app depends on.
+// proactive / Duet schedulers, and non-essential system services (HomeKit, Siri/AI,
+// cellular/telephony, Health, Screen Time/MDM, Continuity/AirDrop,
+// widgets/Spotlight) that no foreground iOS app depends on.
 //
 // Daemons whose live clients retry-loop on bootstrap_look_up or break Home Screen boot
 // (bluetoothd, wifid, WirelessRadioManager, PerfPowerServices, seld, aonsensed,
@@ -185,12 +185,12 @@ var launchdDisabledLabels = []string{
 	"com.apple.sociallayerd",
 	"com.apple.cmfsyncagent",
 
-	// iCloud / Push / Apple ID / Store / TV / GameCenter / Wallet / Finance.
+	// Backup / TV / GameCenter (Apple Account / iCloud / Push / Store / FairPlay /
+	// PassKit / Books / Finance stay enabled on demand or eagerly).
 	"com.apple.backupd",
-	"com.apple.ind",
 	"com.apple.ndoagent",
 	"com.apple.devicecheckd",
-	"com.apple.amsengagementd",
+	"com.apple.adid",
 	"com.apple.watchlistd",
 	"com.apple.sportsd",
 	"com.apple.itunescloudd",
@@ -213,7 +213,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
 	"com.apple.ManagedSettingsAgent",
-	"com.apple.familycircled",
 	"com.apple.askpermissiond",
 	"com.apple.appmanagedfeaturesd",
 
@@ -237,11 +236,11 @@ var launchdDisabledLabels = []string{
 	"com.apple.symptomsd.distributed",
 	"com.apple.symptomsd.helper",
 	"com.apple.pfd",
+	"com.apple.mediaanalysisd",
 
-	// Widgets / Spotlight / Accessibility / Background indexers.
+	// Widgets / Accessibility / Background indexers.
 	"com.apple.AccessibilityUIServer",
 	"com.apple.accessibility.axassetsd",
-	"com.apple.corespotlightservice",
 	// Aborts immediately with ENODEV (FileIndexerDaemon.swift:638) after probing unsupported
 	// APFS/HFS volume fsctls and EndpointSecurity, crash-looping 20+ times during boot once
 	// searchd / spotlight.IndexAgent are available on demand.
@@ -253,7 +252,8 @@ var launchdDisabledLabels = []string{
 	"com.apple.assetsd.nebulad",
 }
 
-// iOS 和 iPadOS 按需启动账户相关服务，手表仍沿用原有的禁用策略。
+// On-demand Apple Account, iCloud, and Find My services restored on iOS and iPadOS;
+// watchOS keeps the previous disabled behavior via disabledLabels(true).
 var accountServiceLabels = []string{
 	"com.apple.cloudd",
 	"com.apple.apsd",
@@ -262,7 +262,6 @@ var accountServiceLabels = []string{
 	"com.apple.akd",
 	"com.apple.cdpd",
 	"com.apple.followupd",
-	"com.apple.adid",
 	"com.apple.ctkd",
 	"com.apple.identityservicesd",
 	"com.apple.imagent",
@@ -271,6 +270,7 @@ var accountServiceLabels = []string{
 	"com.apple.icloud.findmydeviced",
 	"com.apple.icloud.searchpartyd",
 }
+
 
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them
 // out of disabled.plist again on roots that have them there.
@@ -312,8 +312,6 @@ var accountServiceLabels = []string{
 //	com.apple.corespeechd: keep the speech service available to dictation clients (#2861).
 //	com.apple.sirittsd: keep SiriTTSService available to Speak Selection, Maps guidance,
 //	and Siri speech synthesis clients (#3461).
-//	com.apple.mediaanalysisd: VisionKit asks MediaAnalysis for the subject mask when
-//	long-pressing a photo (#3703). Keep its Mach services without background analysis jobs.
 //	com.apple.photoanalysisd: the Photos widget asks it for featured photos and memories.
 //	Without this on-demand service the widget stays on its gray placeholder.
 //	com.apple.siriactionsd, com.apple.linkd: App Intents. A Control widget's extension makes
@@ -405,18 +403,24 @@ var launchdReenabledLabels = append([]string{
 	"com.apple.liveactivitiesd",
 	"com.apple.corespeechd",
 	"com.apple.sirittsd",
-	"com.apple.mediaanalysisd",
 	"com.apple.photoanalysisd",
 	"com.apple.siriactionsd",
 	"com.apple.linkd",
-	"com.apple.intelligentroutingd",
-	"com.apple.generativeexperiencesd",
-	"com.apple.amsaccountsd",
 	"com.apple.appstored",
 	"com.apple.itunesstored",
+	"com.apple.ind",
+	"com.apple.familycircled",
+	"com.apple.amsaccountsd",
+	"com.apple.amsengagementd",
 	"com.apple.jetpackassetd",
+	"com.apple.passd",
+	"com.apple.intelligentroutingd",
+	"com.apple.generativeexperiencesd",
 	"com.apple.duetexpertd",
 	"com.apple.mobileassetd",
+	"com.apple.corespotlightservice",
+	"com.apple.searchd",
+	"com.apple.spotlight.IndexAgent",
 	"com.apple.bookassetd",
 	"com.apple.financed",
 	"com.apple.ScreenTimeAgent",
@@ -507,7 +511,9 @@ var launchdCoreKeepLabels = map[string]bool{
 	"com.apple.PerfPowerServices":              true,
 	"com.apple.seld":                           true,
 	"com.apple.aonsensed":                      true,
+	"com.apple.apsd":                           true,
 	"dev.idroid.installd":                      true,
+	"com.redwood.anisetted":                    true,
 }
 
 const launchdCacheSumFile = ".launchd.sha256"
@@ -558,7 +564,9 @@ func validBinaryPlist(path string) bool {
 // A pruned cache may contain only our jobs. It is not a firmware source.
 func hasNativeJobs(jobs map[string]any) bool {
 	for key, raw := range jobs {
-		if _, ok := raw.(map[string]any); ok && !strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") {
+		if _, ok := raw.(map[string]any); ok &&
+			!strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") &&
+			key != anisettedJobKey {
 			return true
 		}
 	}
@@ -707,8 +715,19 @@ func pruneLaunchdCache(root string) error {
 			_ = writeFileAtomic(filepath.Join(xpcDir, ".launchd.own"), []byte(ownJobsStamp(root, st)))
 		}
 	}
-	return writeFileAtomic(stampPath, []byte(wantStamp))
-}
+	// One-time cache invalidation when launchdPruneVersion advances so lsd re-scans
+	// system .appex bundles and newly re-enabled extension points cleanly.
+	for _, pat := range []string{
+		filepath.Join(root, "private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/*LaunchServices-*.csstore*"),
+		filepath.Join(root, "private/var/mobile/Library/Caches/*LaunchServices-*.csstore*"),
+		filepath.Join(root, "private/var/mobile/Containers/Data/InternalDaemon/*/Library/Caches/*LaunchServices-*.csstore*"),
+	} {
+		matches, _ := filepath.Glob(pat)
+		for _, p := range matches {
+			_ = os.Remove(p)
+		}
+	}
+	return writeFileAtomic(stampPath, []byte(wantStamp))}
 
 // On a watch the system application is Carousel, and the daemons that keep a phone in
 // touch with its watch are the watch's own: they stay.
@@ -834,8 +853,8 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 const installerJobKey = "/System/Library/LaunchDaemons/dev.idroid.installd.plist"
 const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
 const locationJobKey = "/System/Library/LaunchDaemons/dev.idroid.location.plist"
-const cellularJobKey = "/System/Library/LaunchDaemons/dev.idroid.cellular.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
+const anisettedJobKey = "/System/Library/LaunchDaemons/com.redwood.anisetted.plist"
 
 func installerJob() map[string]any {
 	return map[string]any{
@@ -845,6 +864,16 @@ func installerJob() map[string]any {
 		"RunAtLoad":        true,
 		"KeepAlive":        true,
 		"ProcessType":      "Background",
+	}
+}
+
+func anisettedJob() map[string]any {
+	return map[string]any{
+		"Label":            "com.redwood.anisetted",
+		"ProgramArguments": []any{"/usr/libexec/redwood_anisetted"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        true,
 	}
 }
 
@@ -859,30 +888,19 @@ func locationJob() map[string]any {
 	}
 }
 
-func cellularJob() map[string]any {
-	return map[string]any{
-		"Label":            "dev.idroid.cellular",
-		"ProgramArguments": []any{"/usr/libexec/idroid-cellular"},
-		"UserName":         "root",
-		"RunAtLoad":        true,
-		"KeepAlive":        map[string]any{"SuccessfulExit": false},
-		"ProcessType":      "Background",
-	}
-}
-
-// Bump whenever installerJob, locationJob, cellularJob, or the DNS job definition changes.
+// Bump whenever installerJob, locationJob, anisettedJob, or the DNS job definition changes.
 const ownJobsStampVersion = "own-v2"
 
 func ownJobsStamp(root string, st os.FileInfo) string {
 	_, dnsErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-dns"))
+	_, aniErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted"))
 	_, locErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-location"))
-	_, cellErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-cellular"))
 	var ino uint64
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		ino = sys.Ino
 	}
-	return fmt.Sprintf("%s dns=%t loc=%t cell=%t size=%d mtime=%d ino=%d\n",
-		ownJobsStampVersion, dnsErr == nil, locErr == nil, cellErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
+	return fmt.Sprintf("%s dns=%t ani=%t loc=%t size=%d mtime=%d ino=%d\n",
+		ownJobsStampVersion, dnsErr == nil, aniErr == nil, locErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
 }
 
 // ensureOwnJobs puts iDroid's daemons into /System/Library/xpc/launchd.plist where they are
@@ -935,8 +953,8 @@ func ensureOwnJobs(root string) error {
 }
 
 // ownJobs puts iDroid's jobs into a cache's LaunchDaemons: the installer always, the DNS
-// stand-in where its binary is (and mDNSResponder then gives up its service). Says whether
-// anything changed.
+// stand-in and redwood_anisetted where their binaries are (mDNSResponder gives up its
+// service to idroid-dns). Says whether anything changed.
 func ownJobs(root string, lds map[string]any) bool {
 	want := installerJob()
 	changed := !reflect.DeepEqual(lds[installerJobKey], want)
@@ -965,6 +983,15 @@ func ownJobs(root string, lds map[string]any) bool {
 		services[service] = true
 		changed = true
 	}
+	_, anisetteErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted"))
+	if anisetteErr == nil {
+		job := anisettedJob()
+		changed = changed || !reflect.DeepEqual(lds[anisettedJobKey], job)
+		lds[anisettedJobKey] = job
+	} else if os.IsNotExist(anisetteErr) && lds[anisettedJobKey] != nil {
+		delete(lds, anisettedJobKey)
+		changed = true
+	}
 	// The location daemon (guest/location), where the app has put it there: it runs from the
 	// start and is started again unless it ended by itself (an iOS without the interface it
 	// uses).
@@ -975,16 +1002,6 @@ func ownJobs(root string, lds map[string]any) bool {
 		lds[locationJobKey] = job
 	} else if os.IsNotExist(err) && lds[locationJobKey] != nil {
 		delete(lds, locationJobKey)
-		changed = true
-	}
-	// The daemon that shows the phone's SIM cards (guest/cellular), while its setting is on.
-	_, err = os.Stat(filepath.Join(root, "usr/libexec/idroid-cellular"))
-	if err == nil {
-		job := cellularJob()
-		changed = changed || !reflect.DeepEqual(lds[cellularJobKey], job)
-		lds[cellularJobKey] = job
-	} else if os.IsNotExist(err) && lds[cellularJobKey] != nil {
-		delete(lds, cellularJobKey)
 		changed = true
 	}
 	return changed
@@ -1061,9 +1078,6 @@ func jobCmd(args []string) (result error) {
 		}
 		if err := ensureMacDisplayOverride(*root); err != nil {
 			return err
-		}
-		if err := ensureMacPictures(*root); err != nil {
-			fmt.Fprintf(os.Stderr, "fwprep: cannot prepare macOS Pictures directory: %v\n", err)
 		}
 		if err := enableMacApps(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot enable macOS Apps: %v\n", err)
@@ -1165,6 +1179,9 @@ func jobCmd(args []string) (result error) {
 		return errors.Join(err, ensureOwnJobs(*root))
 	}
 	if !isWatch(*root) {
+		if err := ensureStorePaths(*root); err != nil {
+			return err
+		}
 		// Wi-Fi registration can retry next boot. A damaged preferences
 		// file must not prevent DNS registration or the CPU overlay refresh.
 		if err := syncWifiService(*root, true); err != nil {
