@@ -1897,9 +1897,9 @@ static void *clip_thread(void *arg) {
   resolve_runtime();
   Class pbcls = objc_getClass("UIPasteboard");
   if (!pbcls || !p_objc_msgSend) return 0;
-  char applied[8192] = {0};
-  char seen[8192] = {0};
-  char buf[8192];
+  static char applied[8192];
+  static char seen[8192];
+  static char buf[8192];
   log_msg("clip: bridge started");
   for (;;) {
     usleep(300000);
