@@ -1253,6 +1253,37 @@ static void hook_faceid_enroll_entry(void) {
   log_msg(l);
 }
 
+static void log_methods_of_class(const char *name) {
+  Class c = objc_getClass(name);
+  if (!c) {
+    char b[128]; unsigned long u = 0; b[0] = 0;
+    append(b, sizeof b, &u, "dump: class missing "); append(b, sizeof b, &u, name);
+    log_msg(b);
+    return;
+  }
+  unsigned int n = 0;
+  Method *ms = class_copyMethodList(c, &n);
+  char hdr[128]; unsigned long u = 0; hdr[0] = 0;
+  append(hdr, sizeof hdr, &u, "dump: class "); append(hdr, sizeof hdr, &u, name);
+  append(hdr, sizeof hdr, &u, " methods="); append_uint(hdr, sizeof hdr, &u, (unsigned long)n);
+  log_msg(hdr);
+  for (unsigned int i = 0; i < n; i++) {
+    const char *sn = sel_getName(method_getName(ms[i]));
+    if (!sn) continue;
+    char b[256]; unsigned long l = 0; b[0] = 0;
+    append(b, sizeof b, &l, "dump "); append(b, sizeof b, &l, name);
+    append(b, sizeof b, &l, " -["); append(b, sizeof b, &l, sn); append(b, sizeof b, &l, "]");
+    log_msg(b);
+  }
+  if (ms) free(ms);
+}
+static void dump_pearl_classes(void) {
+  static const char *names[] = {"BKUIPearlEnrollViewController", "BKUIPearlEnrollController",
+      "BKUIPearlEnrollView", "BiometricKitUIEnrollViewController", "BFFFaceIDViewController",
+      "BFFFinishSetupFaceIDController", 0};
+  for (int i = 0; names[i]; i++) log_methods_of_class(names[i]);
+}
+
 static void hook_biometric_capability(void) {
   static const char *sels[] = { "biometricType", "supportedBiometricType", "isFaceIDSupported",
       "supportsFaceID", "deviceSupportsFaceID", "isPearlSupported", "hasPearl", "pearlSupported", 0 };
@@ -1299,6 +1330,7 @@ static void hook_settings_classes(void) {
   }
   hook_biometric_capability();
   hook_faceid_enroll_entry();
+  dump_pearl_classes();
   c = objc_getClass("PSUIPasscodeLockController");
   if (c) {
     install_method(c, "isPasscodeSet", (IMP)hook_isPasscodeSetPref, 0);
