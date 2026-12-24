@@ -1820,6 +1820,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (hz > 0) applyRate(hz);
     }
 
+    /** Ultra's refresh calibration: re-assert the guest's rate, honoring battery saver. */
+    void reapplyRateGuard() {
+        applyRateNow();
+    }
+
     /**
      * iOS draws `hz` times a second at most: this window asks for the mode of the screen that
      * refreshes so (the slowest that is fast enough, of those as large as the one it is in),

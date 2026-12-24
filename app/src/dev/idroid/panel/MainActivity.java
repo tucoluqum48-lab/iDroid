@@ -69,8 +69,13 @@ public final class MainActivity extends Activity {
     private final Runnable ultraGuard = new Runnable() {
         @Override public void run() {
             if (!resumed || isFinishing() || isDestroyed()) return;
-            if (UltraPrefs.forceFps(MainActivity.this) && !mac) {
+            boolean force = UltraPrefs.forceFps(MainActivity.this) && !mac;
+            boolean guard = UltraPrefs.refreshGuard(MainActivity.this) && !mac;
+            if (force) {
                 if (panel != null) panel.forceReapplyRate();
+                syncDisplayRefreshRate();
+            } else if (guard) {
+                if (panel != null) panel.reapplyRateGuard();
                 syncDisplayRefreshRate();
             }
             ultraHandler.postDelayed(this, 1000);
@@ -1264,6 +1269,7 @@ public final class MainActivity extends Activity {
         refreshPowerState();
         if (orientationLock != null) applyRequestedOrientation(orientationLock.currentRequestedOrientation());
         if (panel != null && UltraPrefs.forceFps(this)) panel.forceReapplyRate();
+        else if (panel != null && UltraPrefs.refreshGuard(this) && !mac) panel.reapplyRateGuard();
         GestureShield.sync(this);
         ultraHandler.removeCallbacks(ultraGuard);
         ultraHandler.post(ultraGuard);
