@@ -160,6 +160,11 @@ int resolve_stat(const char* guest, bool follow_last, char* host_out, struct sta
 // true resolves as ENOENT. proc.cpp hides a jailbreak directory from one app that checks it.
 void set_hide_filter(bool (*fn)(const char*));
 
+// Per-process directory listing filter: fn(guest_dir, entry_name) true leaves the entry out
+// of the process's getdirentries(64) listing. hide_dirent() answers for this process.
+void set_dirent_filter(bool (*fn)(const char*, const char*));
+bool hide_dirent(const char* dir, const char* name);
+
 // The kernel's own lookups (tweak injection probing, script interpreters, the jailbreak spawn
 // policy) see the real tree: the per-process hide filter is for the guest's lookups only.
 class HideBypass {

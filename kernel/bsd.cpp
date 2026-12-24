@@ -2048,6 +2048,28 @@ Sys do_getdirentries64(const uint64_t* a) {
       }
     }
   }
+  // Per-process directory filter (path::hide_dirent): leave hidden entries out of the listing.
+  if (n > 0 && have_guest_path) {
+    uint8_t* block = gp<uint8_t>(a[1]);
+    size_t at = 0, out = 0;
+    char name[256];
+    bsd_fd::Listed e;
+    while (at < static_cast<size_t>(n)) {
+      const size_t rec = at;
+      if (!bsd_fd::listed_at(block, static_cast<size_t>(n), &at, &e)) break;
+      const size_t len = at - rec;
+      bool hide = false;
+      if (e.namlen && e.namlen < sizeof name) {
+        memcpy(name, e.name, e.namlen);
+        name[e.namlen] = '\0';
+        hide = path::hide_dirent(dev_dir, name);
+      }
+      if (hide) continue;
+      if (out != rec) memmove(block + out, block + rec, len);
+      out += len;
+    }
+    n = static_cast<int64_t>(out);
+  }
   return Sys::ok(static_cast<uint64_t>(n));
 }
 

@@ -29,6 +29,7 @@ namespace idroid::path {
 namespace {
 bool (*g_hide_filter)(const char*) = nullptr;
 thread_local int g_hide_bypass = 0;
+bool (*g_dirent_filter)(const char*, const char*) = nullptr;
 
 char g_root[kMax];
 char g_shm[kMax + 32];
@@ -216,6 +217,10 @@ static bool direct_lookup(const char* path, size_t n, bool follow_last, char* ho
 }
 
 void set_hide_filter(bool (*fn)(const char*)) { g_hide_filter = fn; }
+void set_dirent_filter(bool (*fn)(const char*, const char*)) { g_dirent_filter = fn; }
+bool hide_dirent(const char* dir, const char* name) {
+  return g_dirent_filter && g_hide_bypass == 0 && g_dirent_filter(dir, name);
+}
 HideBypass::HideBypass() { ++g_hide_bypass; }
 HideBypass::~HideBypass() { --g_hide_bypass; }
 
@@ -283,6 +288,9 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
     }
     size_t saved = olen;
     if (!append(out, &olen, pending + pos, n)) return darwin::ENAMETOOLONG_;
+    // A relative path (or one through "..") reaches the hidden tree too: check the guest path
+    // as it is built, not only the absolute string it came in as.
+    if (g_hide_filter && g_hide_bypass == 0 && g_hide_filter(out)) return darwin::ENOENT_;
     pos = end;
     if (last && !follow_last) break;
     // A lookup that may pass through no link is left to the walk below, which answers it.

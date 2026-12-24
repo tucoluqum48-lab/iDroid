@@ -874,6 +874,26 @@ static bool hide_jailbreak_from_app(const char* guest) {
   return false;
 }
 
+// Directory-listing counterpart: hide the entries that would name the jailbreak (the "jb"
+// directory under /private/var, an app container whose app is Sileo) from getdirentries.
+static bool hide_jailbreak_dirent(const char* dir, const char* name) {
+  if (!dir || !name) return false;
+  const char* exe = self().path;
+  if (!strncmp(exe, "/var/jb/", 8) || !strncmp(exe, "/private/var/jb/", 16)) return false;
+  static constexpr const char* kVisible[] = {"Sileo.app", "Universal120FPSSelector.app", "launchd"};
+  for (const char* v : kVisible)
+    if (strstr(exe, v)) return false;
+  if (!strcmp(name, "jb") && (!strcmp(dir, "/private/var") || !strcmp(dir, "/var"))) return true;
+  if (strlen(name) != 36) return false;  // an app container (UUID)
+  if (!strstr(dir, "ontainers/Bundle/Application")) return false;
+  char g[path::kMax];
+  const int n = snprintf(g, sizeof g, "%s/%s/Sileo.app", dir, name);
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof g) return false;
+  const path::HideBypass bypass;
+  char host[path::kMax];
+  return path::resolve(g, true, host) == 0 && access(host, F_OK) == 0;
+}
+
 void init_first(int32_t pid) {
   // Keep orphaned host children in this guest system, so its first process can reap
   // them and release their tasks even when their original parent has already exited.
@@ -905,6 +925,7 @@ void init_first(int32_t pid) {
   p.start_abstime = commpage::absolute_time();
   g_self = 0;
   path::set_hide_filter(hide_jailbreak_from_app);
+  path::set_dirent_filter(hide_jailbreak_dirent);
 }
 
 int32_t self_pid() { return self().pid; }
