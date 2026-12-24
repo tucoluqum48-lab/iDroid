@@ -502,7 +502,7 @@ final class AndroidFolder {
                 selection = "(bucket_display_name IS NULL OR bucket_display_name='')";
                 args = null;
             }
-            String[] cols = {"_id", "display_name", "size", "date_modified", "mime_type"};
+            String[] cols = {"_id", "_display_name", "_size", "date_modified", "mime_type"};
             try (Cursor c = resolver.query(base, cols, selection, args, "date_modified DESC")) {
                 if (c == null) continue;
                 while (c.moveToNext()) {
@@ -547,7 +547,7 @@ final class AndroidFolder {
         Uri base = "img".equals(kind) ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                 : "vid".equals(kind) ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : null;
         if (base == null) throw new FileNotFoundException();
-        String[] cols = {"_id", "display_name", "size", "date_modified", "mime_type"};
+        String[] cols = {"_id", "_display_name", "_size", "date_modified", "mime_type"};
         try (Cursor c = resolver.query(base, cols, "_id=?", new String[]{String.valueOf(id)}, null)) {
             if (c == null || !c.moveToFirst()) throw new FileNotFoundException();
             String name = c.getString(1);

@@ -250,7 +250,7 @@ final class GalleryBridge {
     }
 
     private static void collect(ContentResolver r, Uri base, String kind, List<MediaItem> out) {
-        String[] cols = {"_id", "display_name", "size", "date_modified", "mime_type"};
+        String[] cols = {"_id", "_display_name", "_size", "date_modified", "mime_type"};
         try (Cursor c = r.query(base, cols, null, null, "date_modified ASC")) {
             if (c == null) return;
             while (c.moveToNext()) {
