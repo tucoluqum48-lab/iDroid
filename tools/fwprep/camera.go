@@ -123,6 +123,9 @@ func cameraCmd(args []string) error {
 			return err
 		}
 	}
+	if err = syncSpoofCameraDir(root); err != nil {
+		return err
+	}
 	if err = defaultCameraEncoding(root); err != nil {
 		return err
 	}
@@ -403,4 +406,32 @@ func publishCameraServices(path string) error {
 		return writeCameraFile(path, serializeRegistry(tree))
 	}
 	return fmt.Errorf("camera registry has no AppleARMPE")
+}
+
+// The Ultra model spoof reports target-type D98 (iPhone 18 Pro Max); CMCapture picks its
+// config directory by target-type, so the phone's D27 directory must exist under D98 too.
+func syncSpoofCameraDir(root string) error {
+	base := filepath.Join(root, "System/Library/PrivateFrameworks/CMCapture.framework")
+	src := filepath.Join(base, "D27")
+	dst := filepath.Join(base, "D98")
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dst, e.Name()), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
