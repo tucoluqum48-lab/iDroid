@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,8 +36,6 @@ type localeSettings struct {
 	BoldText     string `json:"boldtext,omitempty"`     // "yes", "no", "": not said
 	// Not Android's: "yes" while the boot draws on the CPU (Locales.java), "no" on the GPU.
 	ReduceTransparency string `json:"reducetransparency,omitempty"` // "yes", "no", "": not said
-	// Ultra: write "no" even over an iOS choice or a missing stamp, restoring Liquid Glass.
-	ForceReduceTransparency bool `json:"-"`
 	// Keyboards for Android's languages (input modes such as de_DE), added to iOS's.
 	Keyboards []string `json:"keyboards,omitempty"`
 }
@@ -86,7 +85,8 @@ func (s localeSettings) valid() error {
 	return nil
 }
 
-// applyLocale writes what differs between want and the stamp's last, then the stamp.
+// applyLocale records each completed preference group before attempting the next.
+// A later failure must allow both retrying and switching back to the old settings.
 func applyLocale(root string, want localeSettings) error {
 	if err := want.valid(); err != nil {
 		return err
@@ -96,12 +96,15 @@ func applyLocale(root string, want localeSettings) error {
 	if raw, err := os.ReadFile(stamp); err == nil {
 		json.Unmarshal(raw, &last) // a bad stamp: everything is written again
 	}
+	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+		return err
+	}
+	next := last // Omitted settings keep their stamps and any choices made in iOS.
 	v := filepath.Join(root, "private/var")
 	global := map[string]any{}
-	changed := false
 	if want.Locale != "" && want.Locale != last.Locale {
 		global["AppleLocale"] = want.Locale
-		changed = true
+		next.Locale = want.Locale
 	}
 	if len(want.Languages) > 0 && strings.Join(want.Languages, ",") != strings.Join(last.Languages, ",") {
 		langs := make([]any, len(want.Languages))
@@ -109,16 +112,18 @@ func applyLocale(root string, want localeSettings) error {
 			langs[i] = l
 		}
 		global["AppleLanguages"] = langs
-		changed = true
+		next.Languages = want.Languages
 	}
 	if want.Hour24 != "" && want.Hour24 != last.Hour24 {
 		global["AppleICUForce24HourTime"] = want.Hour24 == "yes"
 		global["AppleICUForce12HourTime"] = want.Hour24 == "no"
-		changed = true
+		next.Hour24 = want.Hour24
 	}
 	prefs := filepath.Join(v, "mobile/Library/Preferences")
 	globalPath := filepath.Join(prefs, ".GlobalPreferences.plist")
-	if len(want.Keyboards) > 0 && strings.Join(want.Keyboards, ",") != strings.Join(last.Keyboards, ",") {
+	keyboardsChanged := len(want.Keyboards) > 0 && strings.Join(want.Keyboards, ",") != strings.Join(last.Keyboards, ",")
+	if keyboardsChanged {
+		next.Keyboards = want.Keyboards
 		// Settings > General > Keyboard > Keyboards: the ones there stay, Android's are added.
 		var have []any
 		if raw, err := os.ReadFile(globalPath); err == nil {
@@ -148,11 +153,15 @@ func applyLocale(root string, want localeSettings) error {
 		if seeded || len(kbs) != len(have) {
 			global["AppleKeyboards"] = kbs
 			global["AppleKeyboardsExpanded"] = 1
-			changed = true
 		}
 	}
-	if changed {
+	if len(global) > 0 {
 		if err := mergePlist(globalPath, global); err != nil {
+			return err
+		}
+	}
+	if len(global) > 0 || keyboardsChanged {
+		if err := writeLocaleStamp(root, next); err != nil {
 			return err
 		}
 	}
@@ -183,11 +192,19 @@ func applyLocale(root string, want localeSettings) error {
 				return err
 			}
 		}
+		next.Dark = want.Dark
+		if err := writeLocaleStamp(root, next); err != nil {
+			return err
+		}
 	}
 	if want.TextSize != "" && want.TextSize != last.TextSize {
 		// Settings > Display & Brightness > Text Size, and Accessibility's Larger Text.
 		if err := mergePlist(filepath.Join(prefs, "com.apple.UIKit.plist"),
 			map[string]any{"UIPreferredContentSizeCategoryName": want.TextSize}); err != nil {
+			return err
+		}
+		next.TextSize = want.TextSize
+		if err := writeLocaleStamp(root, next); err != nil {
 			return err
 		}
 	}
@@ -201,38 +218,40 @@ func applyLocale(root string, want localeSettings) error {
 	// Reduce Transparency (Settings > Accessibility > Display & Text Size), the key beside
 	// ReduceMotionEnabled in libAccessibility's. "no" is written only to undo a "yes" of
 	// this: off is iOS's default, and a first "no" would turn off one chosen in iOS.
-	ua := map[string]any{}
-	if want.ReduceTransparency != "" && (want.ForceReduceTransparency ||
-		(want.ReduceTransparency != last.ReduceTransparency &&
-			(want.ReduceTransparency == "yes" || last.ReduceTransparency == "yes"))) {
-		v := want.ReduceTransparency == "yes"
-		ax["EnhancedBackgroundContrastEnabled"] = v
-		ua["reduceTransparency"] = v
+	if want.ReduceTransparency != "" && want.ReduceTransparency != last.ReduceTransparency &&
+		(want.ReduceTransparency == "yes" || last.ReduceTransparency == "yes") {
+		ax["EnhancedBackgroundContrastEnabled"] = want.ReduceTransparency == "yes"
 	}
 	if len(ax) > 0 {
 		if err := mergePlist(filepath.Join(prefs, "com.apple.Accessibility.plist"), ax); err != nil {
 			return err
 		}
 	}
-	if len(ua) > 0 {
-		if err := mergePlist(filepath.Join(prefs, "com.apple.universalaccess.plist"), ua); err != nil {
-			return err
-		}
+	if want.ReduceMotion != "" {
+		next.ReduceMotion = want.ReduceMotion
 	}
-	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+	if want.BoldText != "" {
+		next.BoldText = want.BoldText
+	}
+	if want.ReduceTransparency != "" {
+		next.ReduceTransparency = want.ReduceTransparency
+	}
+	if err := writeLocaleStamp(root, next); err != nil {
 		return err
 	}
 	// A registry refresh can restore the original sales region even when the
 	// locale stamp is current. Partial updates (e.g. transparency) leave it alone.
-	next := stampAfter(last, want)
 	if uk := ukLocale(want.Locale); want.Locale != "" && (uk || last.UKPhone) {
 		owned, err := syncPhoneRegion(root, uk, next)
 		if err != nil {
 			return fmt.Errorf("phone sales region: %w", err)
 		}
-		next.UKPhone = owned
+		if owned != next.UKPhone {
+			next.UKPhone = owned
+			return writeLocaleStamp(root, next)
+		}
 	}
-	return writeLocaleStamp(root, next)
+	return nil
 }
 
 func writeLocaleStamp(root string, settings localeSettings) error {
@@ -319,11 +338,23 @@ func syncPhoneRegion(root string, uk bool, next localeSettings) (bool, error) {
 	return false, nil
 }
 
-// mergePlist sets keys in the dictionary plist at path (made where there is none; one that
-// cannot be read is made anew), keeping its other keys.
+// mergePlist updates a dictionary plist, creating it if missing and leaving unreadable
+// preferences untouched.
 func mergePlist(path string, keys map[string]any) error {
 	doc := map[string]any{}
-	if raw, err := os.ReadFile(path); err == nil {
+	var info os.FileInfo
+	var xattrs map[string][]byte
+	if f, err := os.Open(path); err == nil {
+		defer f.Close()
+		info, err = f.Stat()
+		if err != nil {
+			return err
+		}
+		xattrs = readGuestMetaXattrs(int(f.Fd()))
+		raw, err := io.ReadAll(f)
+		if err != nil {
+			return err
+		}
 		// A file this cannot read as a dictionary is left as it is: rewriting it with only
 		// these keys would lose the rest of its preferences.
 		if _, err := plist.Unmarshal(raw, &doc); err != nil {
@@ -338,6 +369,14 @@ func mergePlist(path string, keys map[string]any) error {
 	for k, val := range keys {
 		doc[k] = val
 	}
+	if info != nil {
+		data, err := plist.Marshal(doc, plist.BinaryFormat)
+		if err != nil {
+			return err
+		}
+		return writeFileAtomicWithXattrs(path, data, info.Mode().Perm(), xattrs)
+	}
+	// For new preferences, let writePlist apply the host umask.
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -360,7 +399,6 @@ func localeCmd(args []string) error {
 	fl.StringVar(&s.ReduceMotion, "reducemotion", "", "yes or no: Reduce Motion; empty: leave it")
 	fl.StringVar(&s.BoldText, "boldtext", "", "yes or no: Bold Text; empty: leave it")
 	fl.StringVar(&s.ReduceTransparency, "reducetransparency", "", "yes or no: Reduce Transparency; empty: leave it")
-	fl.BoolVar(&s.ForceReduceTransparency, "force-reducetransparency", false, "write Reduce Transparency even over iOS's own choice")
 	kbs := fl.String("keyboards", "", "input modes to add to iOS's keyboards, e.g. en_US,de_DE")
 	fl.Parse(args)
 	if *root == "" || fl.NArg() != 0 {
@@ -373,39 +411,4 @@ func localeCmd(args []string) error {
 		s.Keyboards = strings.Split(*kbs, ",")
 	}
 	return applyLocale(*root, s)
-}
-
-// stampAfter is the stamp once want is written over last: each setting want names replaces
-// last's, and a setting it leaves out keeps last's value, so a later run that names it again
-// with the same value does not overwrite what was chosen in iOS meanwhile.
-func stampAfter(last, want localeSettings) localeSettings {
-	next := last
-	if want.Locale != "" {
-		next.Locale = want.Locale
-	}
-	if len(want.Languages) > 0 {
-		next.Languages = want.Languages
-	}
-	if want.Hour24 != "" {
-		next.Hour24 = want.Hour24
-	}
-	if want.Dark != "" {
-		next.Dark = want.Dark
-	}
-	if want.TextSize != "" {
-		next.TextSize = want.TextSize
-	}
-	if want.ReduceMotion != "" {
-		next.ReduceMotion = want.ReduceMotion
-	}
-	if want.BoldText != "" {
-		next.BoldText = want.BoldText
-	}
-	if want.ReduceTransparency != "" {
-		next.ReduceTransparency = want.ReduceTransparency
-	}
-	if len(want.Keyboards) > 0 {
-		next.Keyboards = want.Keyboards
-	}
-	return next
 }
