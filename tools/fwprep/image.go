@@ -652,3 +652,15 @@ func copyFile(from, to string) error {
 	}
 	return os.Chmod(to, mode)
 }
+
+func unlink(path string) error {
+	for {
+		err := syscall.Unlink(path)
+		if err == nil {
+			return nil
+		}
+		if err != syscall.EINTR {
+			return &os.PathError{Op: "unlink", Path: path, Err: err}
+		}
+	}
+}
