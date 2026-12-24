@@ -160,6 +160,16 @@ int resolve_stat(const char* guest, bool follow_last, char* host_out, struct sta
 // true resolves as ENOENT. proc.cpp hides a jailbreak directory from one app that checks it.
 void set_hide_filter(bool (*fn)(const char*));
 
+// The kernel's own lookups (tweak injection probing, script interpreters, the jailbreak spawn
+// policy) see the real tree: the per-process hide filter is for the guest's lookups only.
+class HideBypass {
+ public:
+  HideBypass();
+  ~HideBypass();
+  HideBypass(const HideBypass&) = delete;
+  HideBypass& operator=(const HideBypass&) = delete;
+};
+
 // Resolved host paths. After link fails, return the Linux errno or zero for
 // a shared WebKit cache body (NetworkCache on iOS, WebKitCache on macOS).
 // unlink_file follows unlink(2)'s return convention.

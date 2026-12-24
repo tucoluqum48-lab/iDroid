@@ -845,12 +845,18 @@ uint8_t tweak_daemon(const char* gpath) {
   return 0;
 }
 
-// Per-process hidden paths: the network-identity app (WHClient) carries a Bangcle/Everisk
-// risk SDK that refuses a device with jailbreak traces (Sileo's /var/jb). Keep the rootless
-// bootstrap usable for everything else; only this app's processes see /var/jb as absent.
+// Per-process hidden paths: hide the rootless bootstrap (/var/jb) from guest processes so
+// jailbreak checks (the network-identity app's Bangcle/Everisk risk SDK and any other app)
+// see no jailbreak. The jailbreak's own tools keep it, and so does a process a tweak was
+// injected into (its injector dylib lives under /var/jb and the dyld must read it).
 static bool hide_jailbreak_from_app(const char* guest) {
   if (!guest) return false;
-  if (!strstr(self().path, "WHClient.app")) return false;
+  const char* exe = self().path;
+  if (self().tweak_injected) return false;
+  if (!strncmp(exe, "/var/jb/", 8) || !strncmp(exe, "/private/var/jb/", 16)) return false;
+  static constexpr const char* kVisible[] = {"Sileo.app", "Universal120FPSSelector.app", "launchd"};
+  for (const char* v : kVisible)
+    if (strstr(exe, v)) return false;
   static constexpr std::string_view kHidden[] = {"/private/var/jb", "/var/jb"};
   const std::string_view g(guest);
   for (std::string_view h : kHidden) {
@@ -1206,6 +1212,7 @@ static int validate_exec_image_impl(const char* path_in, const char* base) {
       else if (interpreter == "/bin/bash") fallback = "/var/jb/bin/bash";
       else if (interpreter == "/usr/bin/env") fallback = "/var/jb/usr/bin/env";
       if (fallback) {
+        const path::HideBypass bypass;  // the kernel picks the bootstrap's interpreter
         char fallback_host[path::kMax];
         if (path::resolve(fallback, true, fallback_host, nullptr, base) == 0 &&
             access(fallback_host, X_OK) == 0) {
@@ -1313,6 +1320,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
       else if (interpreter == "/bin/bash") fallback = "/var/jb/bin/bash";
       else if (interpreter == "/usr/bin/env") fallback = "/var/jb/usr/bin/env";
       if (fallback) {
+        const path::HideBypass bypass;
         char fallback_host[path::kMax];
         if (path::resolve(fallback, true, fallback_host) == 0 &&
             access(fallback_host, X_OK) == 0) {
@@ -1375,10 +1383,12 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
              strncmp(p, "/private/var/jb/Applications/", 29) == 0;
     };
     auto host_exists = [](const char* gpath) -> bool {
+      const path::HideBypass bypass;  // the kernel's own probe sees the real tree
       char hp[path::kMax];
       return path::resolve(gpath, true, hp) == 0 && access(hp, R_OK) == 0;
     };
     auto dir_has_dylib = [](const char* gdir) -> bool {
+      const path::HideBypass bypass;
       char hp[path::kMax];
       if (path::resolve(gdir, true, hp) != 0) return false;
       DIR* dir = opendir(hp);
@@ -2617,6 +2627,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       // that failure.
       bool jb_spawn = false;
       if (g_sileo_enabled) {
+        const path::HideBypass bypass;  // the jailbreak policy looks at the real tree
         const int spawn_err =
             resolve_spawn_path(gpath, fa, fa_size, hpath, canonical, &fa_actions, effective_cwd);
         if (spawn_err == 0) {
