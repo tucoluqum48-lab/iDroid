@@ -4164,10 +4164,29 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         // QOS_CLASS_DEFAULT, never unspecified).
         const bool app = proc::spawned_as_app();
         uint64_t main_qos = qos_nice::main_priority(app), hint = 0x16f000000ull;
+        // mutex_default_policy: what a mutex without a policy of its own gets. 0 is XNU's
+        // default (its sysctl kern.pthread_mutex_default_policy): first-fit, on psynch.
+        uint32_t policy = 0;
+        // The structure is packed: stack_addr_hint, eight bytes, follows
+        // mach_thread_self_offset at 36, not at the next multiple of eight
+        // (tests/abi/pthread_defaults.c).
         memcpy(data + 16, &main_qos, 8);
-        memcpy(data + 40, &hint, 8);   // stack_addr_hint
-        uint32_t policy = 0x100 | 0;   // ulock-based mutexes, first-fit
-        memcpy(data + 48, &policy, 4);
+        memcpy(data + 36, &hint, 8);   // stack_addr_hint
+        memcpy(data + 44, &policy, 4);
+        if (!copy_out(a[3] + 16, data + 16, 8) ||
+            !copy_out(a[3] + 36, data + 36, 12))
+          return Sys::fail(d::EFAULT_);
+      } else if (has_16) {
+        if (!copy_in(&dq_off, a[3] + 8, 8)) return Sys::fail(d::EFAULT_);
+      }
+      threads::g_reg.thread_start = a[0];
+      threads::g_reg.wqthread = a[1];
+      threads::g_reg.pthread_size = a[2];
+      threads::g_reg.dispatchqueue_offset = dq_off;
+      set_dispatchqueue_offset(dq_off);
+      if (has_56) {
+        threads::g_reg.tsd_offset = tsd_off;
+        threads::g_reg.mach_thread_self_offset = mts_off;
         // An app's main thread draws its frames: the GPU's host gives it the frame's
         // performance hint (gpu.h).
         if (app) gpu::frame_thread();
