@@ -7,17 +7,23 @@ import android.hardware.Camera;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Lightweight 2D Face ID helper for the host lock screen: front camera frame -> centre-cropped
- * 16x16 luminance vector (mean removed) -> cosine similarity. No ML stack / GMS dependency;
- * works across HyperOS devices. This is explicitly a 2D convenience unlock, not biometric SE.
+ * 2D Face ID v2 (host lock screen): several front-camera frames -> 16x16 luminance vectors
+ * (mean removed, normalised) -> compare against up to MAX_TEMPLATES stored templates
+ * (multi-face / multi-frame). No ML stack; a 2D convenience unlock, not biometric SE.
  */
 final class FaceLite {
     private static final String PREFS = "ultra";
-    private static final String KEY_TEMPLATE = "face_template";
+    private static final String KEY_TEMPLATE = "face_template";       // legacy v1 single template
+    private static final String KEY_TEMPLATES = "face_templates_v2";  // ';' separated templates
+    private static final int ENROLL_FRAMES = 4;
+    private static final int VERIFY_FRAMES = 3;
+    private static final int MAX_TEMPLATES = 6;
     private static final AtomicBoolean busy = new AtomicBoolean(false);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -26,51 +32,29 @@ final class FaceLite {
     private FaceLite() { }
 
     static boolean hasTemplate(Context c) {
-        String s = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TEMPLATE, null);
-        return s != null && !s.isEmpty();
+        return !loadTemplates(c).isEmpty();
     }
 
     static String summary(Context c) {
-        return hasTemplate(c) ? "已录入 2D 面容模板（本地 16×16 灰度向量）" : "尚未录入 2D 面容模板";
+        int n = loadTemplates(c).size();
+        return n > 0 ? "已录入 2D 面容模板（v2 · " + n + " 份 · 16×16 灰度向量）" : "尚未录入 2D 面容模板";
     }
 
     static void clearTemplate(Context c) {
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_TEMPLATE).apply();
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_TEMPLATE).remove(KEY_TEMPLATES).apply();
     }
 
-    static void enroll(Context c, Callback cb) {
-        capture(c, (vec, err) -> {
-            if (vec == null) { post(cb, false, err, 0); return; }
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < vec.length; i++) {
-                if (i > 0) sb.append(',');
-                sb.append(String.format(Locale.US, "%.4f", vec[i]));
-            }
-            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_TEMPLATE, sb.toString()).apply();
-            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                    .putBoolean("face_enabled", true).apply();
-            post(cb, true, "2D 面容已录入", 1f);
-        });
+    private static String encode(float[] v) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < v.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(String.format(Locale.US, "%.4f", v[i]));
+        }
+        return sb.toString();
     }
 
-    static void verify(Context c, Callback cb) {
-        float[] tpl = loadTemplate(c);
-        if (tpl == null) { post(cb, false, "未录入模板", 0); return; }
-        capture(c, (vec, err) -> {
-            if (vec == null) { post(cb, false, err, 0); return; }
-            float score = cosine(vec, tpl);
-            float threshold = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("face_threshold", 0.80f);
-            boolean ok = score >= threshold;
-            post(cb, ok, String.format(Locale.US, "相似度 %.2f", score), score);
-        });
-    }
-
-    private static void post(Callback cb, boolean ok, String msg, float score) {
-        if (cb != null) MAIN.post(() -> cb.done(ok, msg, score));
-    }
-
-    private static float[] loadTemplate(Context c) {
-        String s = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TEMPLATE, null);
+    private static float[] decode(String s) {
         if (s == null || s.isEmpty()) return null;
         String[] parts = s.split(",");
         if (parts.length != 256) return null;
@@ -81,9 +65,71 @@ final class FaceLite {
         } catch (NumberFormatException e) { return null; }
     }
 
-    private interface FrameCb { void done(float[] vector, String error); }
+    private static List<float[]> loadTemplates(Context c) {
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        List<float[]> out = new ArrayList<>();
+        String multi = p.getString(KEY_TEMPLATES, null);
+        if (multi != null && !multi.isEmpty()) {
+            for (String s : multi.split(";")) {
+                float[] v = decode(s);
+                if (v != null) out.add(v);
+            }
+        }
+        if (out.isEmpty()) {
+            float[] v = decode(p.getString(KEY_TEMPLATE, null));
+            if (v != null) out.add(v);
+        }
+        return out;
+    }
 
-    private static void capture(Context context, FrameCb cb) {
+    private static void saveTemplates(Context c, List<float[]> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(';');
+            sb.append(encode(list.get(i)));
+        }
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_TEMPLATES, sb.toString()).remove(KEY_TEMPLATE).apply();
+    }
+
+    static void enroll(Context c, Callback cb) {
+        captureFrames(c, ENROLL_FRAMES, (vecs, err) -> {
+            if (vecs == null || vecs.isEmpty()) { post(cb, false, err == null ? "未捕捉到画面" : err, 0); return; }
+            List<float[]> list = loadTemplates(c);
+            for (float[] v : vecs) {
+                if (list.size() >= MAX_TEMPLATES) list.remove(0);
+                list.add(v);
+            }
+            saveTemplates(c, list);
+            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean("face_enabled", true).apply();
+            post(cb, true, "2D 面容已录入（" + vecs.size() + " 帧，共 " + list.size() + " 份模板）", 1f);
+        });
+    }
+
+    static void verify(Context c, Callback cb) {
+        List<float[]> tpl = loadTemplates(c);
+        if (tpl.isEmpty()) { post(cb, false, "未录入模板", 0); return; }
+        captureFrames(c, VERIFY_FRAMES, (vecs, err) -> {
+            if (vecs == null || vecs.isEmpty()) { post(cb, false, err == null ? "未捕捉到画面" : err, 0); return; }
+            float best = 0;
+            for (float[] v : vecs) for (float[] t : tpl) {
+                float sc = cosine(v, t);
+                if (sc > best) best = sc;
+            }
+            float threshold = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("face_threshold", 0.80f);
+            boolean ok = best >= threshold;
+            post(cb, ok, String.format(Locale.US, "相似度 %.2f", best), best);
+        });
+    }
+
+    private static void post(Callback cb, boolean ok, String msg, float score) {
+        if (cb != null) MAIN.post(() -> cb.done(ok, msg, score));
+    }
+
+    private interface FramesCb { void done(List<float[]> vecs, String error); }
+
+    private static void captureFrames(Context context, int want, FramesCb cb) {
         if (!busy.compareAndSet(false, true)) {
             if (cb != null) cb.done(null, "相机忙，请稍后重试");
             return;
@@ -92,7 +138,12 @@ final class FaceLite {
         final Handler main = new Handler(Looper.getMainLooper());
         final boolean[] finished = new boolean[1];
         final Camera[] camRef = new Camera[1];
-        final Runnable timeout = () -> finish(main, cb, finished, camRef, null, "相机超时");
+        final List<float[]> got = new ArrayList<>();
+        final Runnable timeout = () -> {
+            List<float[]> snapshot;
+            synchronized (got) { snapshot = new ArrayList<>(got); }
+            finishFrames(main, cb, finished, camRef, snapshot, "相机超时");
+        };
         main.post(() -> {
             try {
                 int camId = -1;
@@ -117,27 +168,30 @@ final class FaceLite {
                 try { cam.setParameters(params); } catch (Throwable ignored) { }
                 SurfaceTexture st = new SurfaceTexture(0);
                 try { cam.setPreviewTexture(st); } catch (Throwable ignored) { }
-                // The texture isn't rendered; camera1 still delivers preview callbacks on many devices.
-                // If no texture works, try a null display as last resort.
                 cam.setPreviewCallback((data, camera) -> {
-                    float[] vec = null;
-                    String err = "亮度不足，请正对镜头";
+                    List<float[]> snapshot = null;
                     try {
                         Camera.Size sz = camera.getParameters().getPreviewSize();
-                        vec = feature(data, sz.width, sz.height);
-                    } catch (Throwable e) { err = "图像处理失败"; }
-                    finish(main, cb, finished, camRef, vec, err);
+                        float[] v = feature(data, sz.width, sz.height);
+                        if (v != null) {
+                            synchronized (got) {
+                                got.add(v);
+                                if (got.size() >= want) snapshot = new ArrayList<>(got);
+                            }
+                        }
+                    } catch (Throwable ignored) { }
+                    if (snapshot != null) finishFrames(main, cb, finished, camRef, snapshot, null);
                 });
                 cam.startPreview();
                 main.postDelayed(timeout, 4500);
             } catch (Throwable e) {
-                finish(main, cb, finished, camRef, null, "相机不可用：" + e.getClass().getSimpleName());
+                finishFrames(main, cb, finished, camRef, null, "相机不可用：" + e.getClass().getSimpleName());
             }
         });
     }
 
-    private static void finish(Handler main, FrameCb cb, boolean[] finished, Camera[] camRef,
-                               float[] vec, String err) {
+    private static void finishFrames(Handler main, FramesCb cb, boolean[] finished, Camera[] camRef,
+                                     List<float[]> vecs, String err) {
         synchronized (finished) {
             if (finished[0]) return;
             finished[0] = true;
@@ -151,7 +205,7 @@ final class FaceLite {
             }
         } catch (Throwable ignored) { }
         busy.set(false);
-        if (cb != null) cb.done(vec, err);
+        if (cb != null) cb.done(vecs, err);
     }
 
     private static float[] feature(byte[] nv21, int w, int h) {
