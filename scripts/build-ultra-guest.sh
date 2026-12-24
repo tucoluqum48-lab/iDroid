@@ -37,5 +37,6 @@ PY
 
 build_one lock  "-Wl,-needed_library,$S/libdispatch.dylib -Wl,-needed_library,$S/Foundation"
 build_one phone ""
+build_one photo ""
 cp guest/store/idroid-inject.conf "$OUT/idroid-inject.conf"
 echo "ULTRA_GUEST_DYLIBS_OK"

@@ -105,6 +105,8 @@ final class GalleryBridge {
         sb.append("\n已同步到 iOS 照片库：").append(syncedCount(c)).append(" 项");
         if (syncing.get()) sb.append(" · 正在同步 ").append(doneCount).append("/").append(totalCount);
         sb.append("\n").append(lastStatus);
+        String pi = photoImportStatus(c);
+        if (!pi.isEmpty()) sb.append("\n照片框架导入结果：").append(pi);
         sb.append("\n文件直通：").append(AndroidFolder.galleryActive(c, Device.current(c))
                 ? "已启用（iOS「文件」→ Android → 全部照片与视频 / 相册）" : "未启用");
         return sb.toString();
@@ -182,6 +184,7 @@ final class GalleryBridge {
         totalCount = items.size();
         doneCount = 0;
         int copied = 0, skipped = 0, failed = 0, known = syncedCount(app);
+        List<String> fresh = new ArrayList<>();
         lastStatus = "扫描到 " + items.size() + " 项，开始同步到 iOS 照片库…";
         for (MediaItem it : items) {
             doneCount++;
@@ -219,6 +222,7 @@ final class GalleryBridge {
                 synchronized (synced) {
                     if (synced.add(key)) appendIndex(app, key);
                 }
+                fresh.add("/private/var/mobile/Media/DCIM/100APPLE/" + fileName);
                 known++;
                 copied++;
                 if (copied % 8 == 0) {
@@ -231,7 +235,11 @@ final class GalleryBridge {
         }
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_COUNT, known).apply();
         lastStatus = "同步完成：新增 " + copied + "，已存在 " + skipped + "，失败 " + failed
-                + "；共 " + known + " 项在 iOS「照片」目录（重启 iOS 后照片 App 完成索引）";
+                + "；共 " + known + " 项在 iOS「照片」目录";
+        if (!fresh.isEmpty()) {
+            requestPhotoImport(app, d, fresh);
+            lastStatus += "；已写照片框架导入请求 " + fresh.size() + " 项（打开 iOS「照片」后自动导入）";
+        }
     }
 
     private static final class MediaItem {
@@ -293,6 +301,39 @@ final class GalleryBridge {
             if (m.contains("3gpp")) return ".3gp";
         }
         return "vid".equals(kind) ? ".mp4" : ".jpg";
+    }
+
+    private static File idroidDir(Device d, Context app) {
+        return new File(d.home(app), "root/private/var/idroid");
+    }
+
+    /** Last photo-import-result written by libidroid_photo.dylib (job imported failed skipped). */
+    static String photoImportStatus(Context c) {
+        Device d = Device.current(c);
+        if (d == null) return "";
+        File res = new File(idroidDir(d, c), "photo-import-result");
+        if (!res.isFile()) return "";
+        try {
+            String s = new String(java.nio.file.Files.readAllBytes(res.toPath()), StandardCharsets.UTF_8).trim();
+            return s.isEmpty() ? "" : s;
+        } catch (Throwable e) { return ""; }
+    }
+
+    private static void requestPhotoImport(Context app, Device d, List<String> paths) {
+        try {
+            File dir = idroidDir(d, app);
+            if (!dir.isDirectory() && !dir.mkdirs()) return;
+            StringBuilder sb = new StringBuilder();
+            sb.append(System.currentTimeMillis()).append('\n');
+            for (String p : paths) sb.append(p).append('\n');
+            File tmp = new File(dir, "photo-import-request.tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            File req = new File(dir, "photo-import-request");
+            if (req.exists()) req.delete();
+            tmp.renameTo(req);
+        } catch (Throwable ignored) { }
     }
 
     private static void loadIndex(Context app) {
