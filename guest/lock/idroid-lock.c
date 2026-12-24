@@ -1305,6 +1305,57 @@ static void arm_pearl_enroll(void) {
   append_uint(l, sizeof l, &u, (unsigned long)n);
   log_msg(l);
 }
+static id make_fake_identity(void) {
+  resolve_runtime();
+  Class c = objc_getClass("BKIdentity");
+  if (!c) c = objc_getClass("BiometricKitIdentity");
+  if (!c) return 0;
+  id obj = ((id (*)(id, SEL))p_objc_msgSend)((id)c, sel_registerName("alloc"));
+  if (obj) obj = ((id (*)(id, SEL))p_objc_msgSend)(obj, sel_registerName("init"));
+  return obj;
+}
+static id fake_identity_array(void) {
+  id ident = make_fake_identity();
+  if (!ident) return 0;
+  Class arr = objc_getClass("NSArray");
+  if (!arr) return 0;
+  return ((id (*)(id, SEL, id))p_objc_msgSend)((id)arr, sel_registerName("arrayWithObject:"), ident);
+}
+static id hook_bk_identities_with_error(id self, SEL cmd, id *err) {
+  (void)self; (void)cmd;
+  if (err) *err = 0;
+  log_msg("BKDevice: identitiesWithError -> [fake identity]");
+  return fake_identity_array();
+}
+static id hook_bk_identities_user_error(id self, SEL cmd, int user, id *err) {
+  (void)self; (void)cmd; (void)user;
+  if (err) *err = 0;
+  log_msg("BKDevice: identitiesForUser:error -> [fake identity]");
+  return fake_identity_array();
+}
+static int hook_bk_max_identity(id self, SEL cmd, id *err) {
+  (void)self; (void)cmd;
+  if (err) *err = 0;
+  return 5;
+}
+static int hook_bk_free_identity(id self, SEL cmd, int user, id *err) {
+  (void)self; (void)cmd; (void)user;
+  if (err) *err = 0;
+  return 4;
+}
+static void arm_bk_identity_hooks(void) {
+  Class bk = objc_getClass("BKDevice");
+  if (!bk) { log_msg("bk identity: BKDevice class missing"); return; }
+  int n = 0;
+  n += install_method(bk, "identitiesWithError:", (IMP)hook_bk_identities_with_error, 0);
+  n += install_method(bk, "identitiesForUser:error:", (IMP)hook_bk_identities_user_error, 0);
+  n += install_method(bk, "maxIdentityCountWithError:", (IMP)hook_bk_max_identity, 0);
+  n += install_method(bk, "freeIdentityCountForUser:error:", (IMP)hook_bk_free_identity, 0);
+  char l[96]; unsigned long u = 0; l[0] = 0;
+  append(l, sizeof l, &u, "bk identity: hooks installed ");
+  append_uint(l, sizeof l, &u, (unsigned long)n);
+  log_msg(l);
+}
 static void dump_pearl_classes(void) {
   static const char *names[] = {"BKUIPearlEnrollViewController", "BKUIPearlEnrollController",
       "BKUIPearlEnrollView", "BiometricKitUIEnrollViewController", "BFFFaceIDViewController",
@@ -1361,6 +1412,7 @@ static void hook_settings_classes(void) {
   hook_faceid_enroll_entry();
   dump_pearl_classes();
   arm_pearl_enroll();
+  arm_bk_identity_hooks();
   c = objc_getClass("PSUIPasscodeLockController");
   if (c) {
     install_method(c, "isPasscodeSet", (IMP)hook_isPasscodeSetPref, 0);
