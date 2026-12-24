@@ -203,7 +203,7 @@ var fills = map[string][]byte{
 	"serial-number":           []byte("F2LXJ0NN0D27\x00"),
 	"mlb-serial-number":       []byte("C07D27000000000AB\x00"),
 	"region-info":             []byte("CH/A\x00"),
-	"model-number":            []byte("MPUX3\x00"),
+	"model-number":            []byte("MJYA4\x00"),
 	"regulatory-model-number": []byte("A3718\x00"),
 	"config-number":           make([]byte, 16),
 	"unique-chip-id":          u64(0x001A2B3C4D5E6F70),
@@ -1082,7 +1082,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "22\n"
+const registryVersion = "23\n"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
