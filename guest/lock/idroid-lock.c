@@ -1605,6 +1605,43 @@ static void *face_thread(void *arg) {
 #define RTLD_NOW 2
 #endif
 
+// ---- LocalAuthentication: simulated Face ID success for apps' LAContext prompts ----
+static int hook_la_can_eval(id self, SEL cmd, long policy, id err_out) {
+  (void)self; (void)cmd; (void)policy; (void)err_out;
+  log_msg("LAContext: canEvaluatePolicy -> YES (simulated)");
+  return 1;
+}
+static void la_reply_ok(id reply) {
+  if (!reply) return;
+  struct idroid_block_hdr *h = (struct idroid_block_hdr *)reply;
+  if (!h->invoke) return;
+  ((void (*)(id, int, id))h->invoke)(reply, 1, 0);
+}
+static void hook_la_eval_policy(id self, SEL cmd, long policy, id reason, id reply) {
+  (void)self; (void)cmd; (void)policy; (void)reason;
+  log_msg("LAContext: evaluatePolicy -> success (simulated)");
+  la_reply_ok(reply);
+}
+static void hook_la_eval_options(id self, SEL cmd, long policy, id options, id reply) {
+  (void)self; (void)cmd; (void)policy; (void)options;
+  log_msg("LAContext: evaluatePolicy:options -> success (simulated)");
+  la_reply_ok(reply);
+}
+static void hook_la_context(void) {
+  resolve_runtime();
+  dlopen("/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication", RTLD_NOW);
+  Class la = objc_getClass("LAContext");
+  if (!la) { log_msg("LAContext: class missing"); return; }
+  int n = 0;
+  n += install_method(la, "canEvaluatePolicy:error:", (IMP)hook_la_can_eval, 0);
+  n += install_method(la, "evaluatePolicy:localizedReason:reply:", (IMP)hook_la_eval_policy, 0);
+  n += install_method(la, "evaluatePolicy:options:reply:", (IMP)hook_la_eval_options, 0);
+  char l[96]; unsigned long u = 0; l[0] = 0;
+  append(l, sizeof l, &u, "LAContext: hooks installed ");
+  append_uint(l, sizeof l, &u, (unsigned long)n);
+  log_msg(l);
+}
+
 static void hook_all_native(void) {
   log_msg("stage: resolve_runtime");
   resolve_runtime();
@@ -1634,6 +1671,8 @@ static void hook_all_native(void) {
   log_msg("stage: hook MKBKeyStoreDevice");
   hook_class("MKBKeyStoreDevice");
   if (is_prefs) { log_msg("stage: hook settings classes"); hook_settings_classes(); }
+  log_msg("stage: hook LAContext");
+  hook_la_context();
   log_msg("stage: hooks done");
 }
 
