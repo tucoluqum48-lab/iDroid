@@ -46,7 +46,7 @@ final class UltraClipSync {
         init(c);
         if (running || cm == null) return;
         running = true;
-        cm.addOnPrimaryClipChangedListener(listener);
+        cm.addPrimaryClipChangedListener(listener);
         ui.post(poll);
     }
 
@@ -54,7 +54,7 @@ final class UltraClipSync {
         if (!running) return;
         running = false;
         ui.removeCallbacks(poll);
-        if (cm != null) cm.removeOnPrimaryClipChangedListener(listener);
+        if (cm != null) cm.removePrimaryClipChangedListener(listener);
     }
 
     private static File file(String name) {
