@@ -99,7 +99,21 @@ static bool is_fault_darwin_sig(int dsig) {
 
 static constexpr uint32_t kUncatchableDarwinMask = (1u << (9 - 1)) | (1u << (17 - 1));
 
-int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)(void*), void* arg) {
+namespace {
+struct HostStart {
+  void* (*main)(void*);
+  void* arg;
+};
+void* host_start(void* p) {
+  const HostStart s = *static_cast<HostStart*>(p);
+  delete static_cast<HostStart*>(p);
+  threads::g_nice_reset_new_thread();
+  return s.main(s.arg);
+}
+}  // namespace
+
+static int create_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)(void*), void* arg,
+                         bool helper) {
   sigset_t set, old;
   sigemptyset(&set);
   sigaddset(&set, kDumpSignal);
@@ -111,9 +125,19 @@ int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)(v
   }
   pthread_sigmask(SIG_BLOCK, &set, &old);
   auto placement = home_cores::before_clone();
-  int r = pthread_create(t, attr, main, arg);
+  HostStart* start = helper && threads::g_nice_reset_new_thread ? new HostStart{main, arg} : nullptr;
+  int r = start ? pthread_create(t, attr, host_start, start) : pthread_create(t, attr, main, arg);
+  if (r) delete start;
   pthread_sigmask(SIG_SETMASK, &old, nullptr);
   return r;
+}
+
+int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)(void*), void* arg) {
+  return create_thread(t, attr, main, arg, true);
+}
+
+int create_guest_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)(void*), void* arg) {
+  return create_thread(t, attr, main, arg, false);
 }
 
 // kDumpSignal reaches guest threads only: the signal entry finds a thread's block from its
