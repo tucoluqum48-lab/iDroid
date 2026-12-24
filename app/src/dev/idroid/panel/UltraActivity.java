@@ -305,6 +305,21 @@ public final class UltraActivity extends Activity {
                     }
                     render();
                 });
+        ui.button(lock, "修改锁屏密码", v -> promptTwo("修改锁屏密码",
+                "新密码（4~8 位数字）", "再输入一次", "", "",
+                (one, two) -> {
+                    if (one == null || !one.matches("[0-9]{4,8}")) {
+                        toast("密码需为 4~8 位数字");
+                        return;
+                    }
+                    if (!one.equals(two)) {
+                        toast("两次输入不一致");
+                        return;
+                    }
+                    LockStore.setPin(lockRoot, one);
+                    toast("锁屏密码已修改（重启 iOS 生效）");
+                    render();
+                }));
         ui.button(lock, "录入 2D 面容（前置摄像头）", v -> enrollFace());
         ui.footer(lock, "原生链路：fwprep job -lockscreen 每 boot 移除 SBDontLockEver → SpringBoard 进入系统自带锁屏；libidroid_lock.dylib 接管 SBFMobileKeyBag / Settings 的密码校验、改密、关闭密码与 Face ID 录入入口，密码和 2D 面容均在 iOS「设置 → 面容 ID 与密码」内原生设置。宿主监听安卓锁屏/电源键熄屏并写入锁屏指令，SpringBoard 收到后调用系统 lockUIFromSource:1 立即锁定。");
 
@@ -320,6 +335,25 @@ public final class UltraActivity extends Activity {
             }
             AndroidFolder.enableGallery(getApplicationContext(), Device.current(this));
             toast("已挂载：打开 iOS「文件」→ Android → 全部照片与视频 / 相册");
+            body.postDelayed(this::render, 700);
+        });
+        ui.button(gallery, "挂载安卓内部存储（只读）到 iOS「文件」", v -> {
+            if (!android.os.Environment.isExternalStorageManager()) {
+                toast("请授予「所有文件访问」权限");
+                try {
+                    startActivity(new android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            android.net.Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    try {
+                        startActivity(new android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                    } catch (Exception e2) { toast("无法打开所有文件访问设置"); }
+                }
+                return;
+            }
+            AndroidFolder.enableInternal(getApplicationContext(), Device.current(this));
+            toast("已挂载：打开 iOS「文件」→ Android → 内部存储");
             body.postDelayed(this::render, 700);
         });
         ui.switchRow(gallery, "同步视频（占用更多存储）", "同步到 iOS 照片目录时是否也复制视频文件；关闭则只同步照片",

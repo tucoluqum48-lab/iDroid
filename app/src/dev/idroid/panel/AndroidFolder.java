@@ -27,6 +27,7 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -46,6 +47,7 @@ final class AndroidFolder {
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
     /** Sentinel stored in shared-folders: serve all MediaStore images/videos as a virtual tree. */
     static final String GALLERY = "@gallery";
+    static final String INTERNAL = "@internal";
     private static final String[] COLUMNS = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED };
     private static final ThreadPoolExecutor readers = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS,
@@ -120,6 +122,25 @@ final class AndroidFolder {
         return true;
     }
 
+    static boolean internalActive(Context c, Device d) {
+        return d != null && INTERNAL.equals(prefs(c).getString(d.name(), null));
+    }
+
+    /** One-tap: expose Android internal storage (all files, read-only) through the iOS Folder extension. */
+    static boolean enableInternal(Context c, Device d) {
+        if (d == null || !d.ios()) return false;
+        SharedPreferences p = prefs(c);
+        String old = p.getString(d.name(), null);
+        p.edit().putString(d.name(), INTERNAL).apply();
+        stop(d);
+        new Thread(() -> start(c, d), "Start internal folder").start();
+        if (old != null && !INTERNAL.equals(old) && !p.getAll().containsValue(old)) {
+            try { c.getContentResolver().releasePersistableUriPermission(Uri.parse(old), READ); }
+            catch (SecurityException | IllegalArgumentException ignored) { }
+        }
+        return true;
+    }
+
     private static void set(Context c, Device device, String tree) {
         SharedPreferences p = prefs(c);
         String old = p.getString(device.name(), null);
@@ -147,7 +168,7 @@ final class AndroidFolder {
         if (!device.ios()) return;
         Context app = context.getApplicationContext();
         String saved = prefs(app).getString(device.name(), null);
-        boolean gallery = GALLERY.equals(saved);
+        boolean gallery = GALLERY.equals(saved) || INTERNAL.equals(saved);
         if (saved == null || (!gallery && !app.getContentResolver().getPersistedUriPermissions().stream()
                 .anyMatch(p -> p.isReadPermission() && saved.equals(p.getUri().toString())))) {
             stop(device);
@@ -234,6 +255,14 @@ final class AndroidFolder {
             }
             return;
         }
+        if (INTERNAL.equals(saved)) {
+            try {
+                respondInternal(app, device, saved, request, out);
+            } catch (SecurityException e) {
+                frame(out, "{\"error\":\"offline\"}".getBytes(StandardCharsets.UTF_8));
+            }
+            return;
+        }
         Uri tree = Uri.parse(saved);
         ContentResolver resolver = app.getContentResolver();
         String op = request.getString("op");
@@ -294,6 +323,65 @@ final class AndroidFolder {
         }
         if (wanted != null) throw new FileNotFoundException();
         return rows;
+    }
+
+    // ---- Android internal storage (read-only, All Files Access) ----
+
+    private static void respondInternal(Context app, Device device, String saved, JSONObject request,
+                                        DataOutputStream out) throws IOException, JSONException {
+        if (!android.os.Environment.isExternalStorageManager()) {
+            frame(out, "{\"error\":\"offline\"}".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        File root = android.os.Environment.getExternalStorageDirectory();
+        String op = request.getString("op");
+        JSONArray path = request.getJSONArray("path");
+        File file = root;
+        for (int i = 0; i < path.length(); i++) {
+            String seg = path.getString(i);
+            if (seg.isEmpty() || seg.equals(".") || seg.equals("..") || seg.indexOf('/') >= 0)
+                throw new FileNotFoundException();
+            file = new File(file, seg);
+            if (!file.exists()) throw new FileNotFoundException();
+        }
+        JSONObject item = new JSONObject().put("name", path.length() == 0 ? "内部存储" : file.getName())
+                .put("folder", file.isDirectory());
+        if (path.length() > 0) item.put("id", file.getName());
+        if (file.isFile()) item.put("size", file.length()).put("modified", file.lastModified());
+        JSONObject result = new JSONObject().put("item", item);
+        if ("list".equals(op)) {
+            if (!file.isDirectory()) throw new FileNotFoundException();
+            JSONArray rows = new JSONArray();
+            File[] children = file.listFiles();
+            if (children != null) {
+                java.util.Arrays.sort(children, (a, b) -> {
+                    if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                    return a.getName().compareToIgnoreCase(b.getName());
+                });
+                for (File f : children) {
+                    JSONObject row = new JSONObject().put("id", f.getName()).put("name", f.getName())
+                            .put("folder", f.isDirectory());
+                    if (f.isFile()) row.put("size", f.length()).put("modified", f.lastModified());
+                    rows.put(row);
+                }
+            }
+            result.put("children", rows);
+        }
+        if (!"get".equals(op)) {
+            frame(out, result.toString().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if (file.isDirectory()) throw new FileNotFoundException();
+        try (InputStream source = new FileInputStream(file)) {
+            frame(out, result.toString().getBytes(StandardCharsets.UTF_8));
+            byte[] buffer = new byte[65536];
+            for (int n; (n = source.read(buffer)) != -1; ) {
+                if (!saved.equals(prefs(app).getString(device.name(), null))) throw new IOException("revoked");
+                out.writeInt(n);
+                out.write(buffer, 0, n);
+            }
+            out.writeInt(0);
+        }
     }
 
     // ---- virtual Android gallery (MediaStore) ----
