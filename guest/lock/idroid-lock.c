@@ -1277,6 +1277,27 @@ static void log_methods_of_class(const char *name) {
   }
   if (ms) free(ms);
 }
+static void hook_pearl_startEnroll(id self, SEL cmd) {
+  (void)cmd;
+  set_face_flags(1, 1);
+  log_msg("pearl enroll: startEnroll -> simulated success");
+  resolve_runtime();
+  SEL s = sel_registerName("endEnrollFlowWithError:");
+  if (p_objc_msgSend && object_getClass(self) && class_respondsToSelector(object_getClass(self), s)) {
+    ((void (*)(id, SEL, id))p_objc_msgSend)(self, s, 0);
+  } else {
+    log_msg("pearl enroll: endEnrollFlowWithError: not found");
+  }
+}
+static void arm_pearl_enroll(void) {
+  Class pe = objc_getClass("BKUIPearlEnrollViewController");
+  if (!pe) { log_msg("pearl enroll: class missing"); return; }
+  int n = install_method(pe, "startEnroll", (IMP)hook_pearl_startEnroll, 0);
+  char l[96]; unsigned long u = 0; l[0] = 0;
+  append(l, sizeof l, &u, "pearl enroll: hooked startEnroll ");
+  append_uint(l, sizeof l, &u, (unsigned long)n);
+  log_msg(l);
+}
 static void dump_pearl_classes(void) {
   static const char *names[] = {"BKUIPearlEnrollViewController", "BKUIPearlEnrollController",
       "BKUIPearlEnrollView", "BiometricKitUIEnrollViewController", "BFFFaceIDViewController",
@@ -1331,6 +1352,7 @@ static void hook_settings_classes(void) {
   hook_biometric_capability();
   hook_faceid_enroll_entry();
   dump_pearl_classes();
+  arm_pearl_enroll();
   c = objc_getClass("PSUIPasscodeLockController");
   if (c) {
     install_method(c, "isPasscodeSet", (IMP)hook_isPasscodeSetPref, 0);
