@@ -1209,6 +1209,50 @@ static void hook_pin_setSpecifiers(id self, SEL cmd, id arr) {
 }
 static int hook_cap_one(id self, SEL cmd) { (void)self; (void)cmd; return 1; }
 static int hook_cap_two(id self, SEL cmd) { (void)self; (void)cmd; return 2; }
+// ---- Native "Set Up Face ID" entry: pretend enrollment succeeds ----
+static void hook_faceid_enroll_spec(id self, SEL cmd, id specifier) {
+  (void)cmd; (void)specifier;
+  set_face_flags(1, 1);
+  log_msg("Settings: native Face ID enrollment simulated -> enrolled");
+  ui_reload(self);
+}
+static void hook_faceid_enroll_entry(void) {
+  resolve_runtime();
+  static const char *sels[] = {
+      "startFaceIDEnrollmentWithSpecifier:", "startEnrollmentWithSpecifier:", 0};
+  int count = objc_getClassList(0, 0);
+  if (count <= 0) return;
+  Class *all = (Class *)malloc((unsigned long)count * sizeof(Class));
+  if (!all) return;
+  int got = objc_getClassList(all, count);
+  int n = 0;
+  for (int i = 0; i < got; i++) {
+    const char *cn = class_getName(all[i]);
+    if (!cn) continue;
+    if (!(contains(cn, "Pearl") || contains(cn, "Passcode") || contains(cn, "PSUI") ||
+          contains(cn, "Biometric"))) continue;
+    for (int j = 0; sels[j]; j++) {
+      SEL sel = sel_registerName(sels[j]);
+      if (class_getInstanceMethod(all[i], sel)) {
+        n += install_method(all[i], sels[j], (IMP)hook_faceid_enroll_spec, 0);
+        if (n > 0) {
+          char l[160]; unsigned long u = 0; l[0] = 0;
+          append(l, sizeof l, &u, "faceid enroll entry: hooked ");
+          append(l, sizeof l, &u, cn);
+          append(l, sizeof l, &u, " ");
+          append(l, sizeof l, &u, sels[j]);
+          log_msg(l);
+        }
+      }
+    }
+  }
+  free(all);
+  char l[96]; unsigned long u = 0; l[0] = 0;
+  append(l, sizeof l, &u, "faceid enroll entry hooks ");
+  append_uint(l, sizeof l, &u, (unsigned long)n);
+  log_msg(l);
+}
+
 static void hook_biometric_capability(void) {
   static const char *sels[] = { "biometricType", "supportedBiometricType", "isFaceIDSupported",
       "supportsFaceID", "deviceSupportsFaceID", "isPearlSupported", "hasPearl", "pearlSupported", 0 };
@@ -1254,6 +1298,7 @@ static void hook_settings_classes(void) {
     log_msg("hooks: DevicePINController armed");
   }
   hook_biometric_capability();
+  hook_faceid_enroll_entry();
   c = objc_getClass("PSUIPasscodeLockController");
   if (c) {
     install_method(c, "isPasscodeSet", (IMP)hook_isPasscodeSetPref, 0);
