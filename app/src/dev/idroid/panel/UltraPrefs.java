@@ -30,6 +30,7 @@ final class UltraPrefs {
             {"iPhone16,2", "iPhone 15 Pro Max", "D83AP", "D83"},
             {"iPhone17,1", "iPhone 16 Pro", "D93AP", "D93"},
             {"iPhone17,2", "iPhone 16 Pro Max", "D94AP", "D94"},
+            {"iPhone19,3", "iPhone 18 Pro Max", "D98AP", "D98"},
     };
 
     private UltraPrefs() { }
