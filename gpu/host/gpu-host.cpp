@@ -404,6 +404,38 @@ constexpr int kPresentDrawnPanVkMs = 250;
 
 class Host {
  public:
+
+  // Diagnostic: the calls in flight, for the stall watchdog below.
+  struct InFlightCall {
+    uint64_t started_ns = 0;  // 0: free
+    uint64_t warned_ns = 0;
+    uint32_t op = 0;
+    uint32_t selector = 0;
+    char name[32] = {0};
+  };
+  static constexpr size_t kInFlightMax = 64;
+  std::mutex inflight_mu_;
+  InFlightCall inflight_[kInFlightMax];
+
+  // Logs a call that has stayed inside dispatch() for over 3 s (its connection
+  // thread is then blocked waiting on it), naming the op and selector.
+  void stall_watch() {
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(2));
+      const uint64_t now = record_now_ns();
+      std::lock_guard<std::mutex> hold(inflight_mu_);
+      for (size_t i = 0; i < kInFlightMax; ++i) {
+        InFlightCall& c = inflight_[i];
+        if (c.started_ns == 0) continue;
+        const uint64_t age = now - c.started_ns;
+        if (age < 3000000000ull) continue;
+        if (c.warned_ns != 0 && now - c.warned_ns < 30000000000ull) continue;
+        c.warned_ns = now;
+        say("STALLED call %s op=%u selector=%#x for %.1f s", c.name, (unsigned)c.op,
+            (unsigned)c.selector, age / 1e9);
+      }
+    }
+  }
   // The listener handles the scan so reading /proc never holds up a present.
   int placement_fd() const { return placement_fd_; }
   void refresh_placement() {
@@ -527,6 +559,7 @@ class Host {
     perf_.init();
     peers_.start([this](uint64_t watch_id) { on_peer_gone(watch_id); });
     service_ = std::thread([this] { service_loop(); });
+    std::thread([this] { stall_watch(); }).detach();
     if (surfaces_in_place_) block_worker_ = std::thread([this] { release_loop(); });
     if (shared_pipelines_ && (taken_ & RGFX_FEATURE_PIPELINE_ANSWERS))
       seed_shared_pipelines();
@@ -1960,8 +1993,27 @@ class Host {
       if (c.closed) return kIOReturnNotOpen;
       c.calls++;
     }
+    int inflight_slot = -1;
+    {
+      std::lock_guard<std::mutex> hold(inflight_mu_);
+      for (size_t i = 0; i < kInFlightMax; ++i) {
+        if (inflight_[i].started_ns == 0) {
+          inflight_slot = (int)i;
+          inflight_[i].started_ns = record_now_ns();
+          inflight_[i].warned_ns = 0;
+          inflight_[i].op = (uint32_t)rq.op;
+          inflight_[i].selector = (uint32_t)rq.selector;
+          snprintf(inflight_[i].name, sizeof inflight_[i].name, "%s", c.name.c_str());
+          break;
+        }
+      }
+    }
     const auto began = g_verbose ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     int32_t r = dispatch(c, fd, peer, rq, struct_in, rp, struct_out);
+    if (inflight_slot >= 0) {
+      std::lock_guard<std::mutex> hold(inflight_mu_);
+      inflight_[inflight_slot].started_ns = 0;
+    }
     const uint64_t took =
         g_verbose
             ? std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count()
