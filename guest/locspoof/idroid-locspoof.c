@@ -27,7 +27,7 @@ extern void *dlsym(void *handle, const char *symbol);
 typedef struct { double latitude; double longitude; } CLLocationCoordinate2D;
 
 static void *p_msgSend;
-static SEL s_coordinate, s_altitude, s_hacc, s_vacc, s_course, s_speed, s_timestamp, s_alloc, s_initloc;
+static SEL s_coordinate, s_altitude, s_hacc, s_vacc, s_course, s_speed, s_timestamp, s_alloc, s_initloc, s_srci, s_simby, s_accby;
 static IMP orig_encode_coder;
 static int encode_rewrites;
 
@@ -56,7 +56,11 @@ static void locspoof_encode(id self, SEL _cmd, id coder) {
             obj, s_initloc, c, alt, hacc, vacc, course, speed, ts);
         if (loc) {
           use = loc;
-          if (encode_rewrites < 4) { encode_rewrites++; log_line("encode rewrite\n"); }
+          encode_rewrites++;
+          if (encode_rewrites <= 4) {
+            id si = ((id (*)(id, SEL))p_msgSend)(loc, s_srci);
+            log_line(si ? "rewrite new si=obj\n" : "rewrite new si=nil\n");
+          }
         }
       }
     }
@@ -145,6 +149,7 @@ __attribute__((constructor)) static void locspoof_init(void) {
   s_timestamp = sel_registerName("timestamp");
   s_alloc = sel_registerName("alloc");
   s_initloc = sel_registerName("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:speed:timestamp:");
+  s_srci = sel_registerName("sourceInformation");
   orig_encode_coder = method_setImplementation(em, (IMP)locspoof_encode);
   log_line("encodeWithCoder hook installed\n");
 }
