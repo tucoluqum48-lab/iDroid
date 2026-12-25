@@ -1249,7 +1249,6 @@ func jobCmd(args []string) (result error) {
 			if display {
 				return fmt.Errorf("restore optional firmware jobs: %w", err)
 			}
-			fmt.Fprintf(os.Stderr, "fwprep: cannot bring back the jobs of the packages' IOKit services: %v\n", err)
 		}
 	}
 	// After the cache is whole: a package's job must not keep the system's from being made.
