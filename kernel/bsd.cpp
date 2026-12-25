@@ -4173,20 +4173,6 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         memcpy(data + 16, &main_qos, 8);
         memcpy(data + 36, &hint, 8);   // stack_addr_hint
         memcpy(data + 44, &policy, 4);
-        if (!copy_out(a[3] + 16, data + 16, 8) ||
-            !copy_out(a[3] + 36, data + 36, 12))
-          return Sys::fail(d::EFAULT_);
-      } else if (has_16) {
-        if (!copy_in(&dq_off, a[3] + 8, 8)) return Sys::fail(d::EFAULT_);
-      }
-      threads::g_reg.thread_start = a[0];
-      threads::g_reg.wqthread = a[1];
-      threads::g_reg.pthread_size = a[2];
-      threads::g_reg.dispatchqueue_offset = dq_off;
-      set_dispatchqueue_offset(dq_off);
-      if (has_56) {
-        threads::g_reg.tsd_offset = tsd_off;
-        threads::g_reg.mach_thread_self_offset = mts_off;
         // An app's main thread draws its frames: the GPU's host gives it the frame's
         // performance hint (gpu.h).
         if (app) gpu::frame_thread();
