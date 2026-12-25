@@ -505,8 +505,11 @@ public final class BluetoothSinkTest implements BluetoothSink.Output {
         serial.accessoryStream();
         new BluetoothSinkTest(true, false).initiate();
         new BluetoothSinkTest(true, false).restartCarPlay();
+<<<<<<< HEAD
         new BluetoothSinkTest(true, false).carPlayDisconnectRace();
         new BluetoothSinkTest(true, false).responderDisconnectRace();
+=======
+>>>>>>> c3a50693 (bluetooth: support CarPlay RFCOMM hot reattach, idle 250ms polling, and focus preservation (#4746))
         System.out.println("BluetoothSinkTest: ok");
     }
 
@@ -631,6 +634,7 @@ public final class BluetoothSinkTest implements BluetoothSink.Output {
         check(pendRfOpen.length == 8 && pendRfOpen[0] == 2 && le(pendRfOpen, 4) == 3 && le(pendRfOpen, 6) == 0x43);
         check(pendingSdp.replies.isEmpty());
     }
+<<<<<<< HEAD
 
     private void carPlayDisconnectRace() throws IOException {
         sink.startCarPlayClient();
@@ -708,4 +712,6 @@ public final class BluetoothSinkTest implements BluetoothSink.Output {
         expect(324, 11,0x73,1,0x92);
         check(closes == 2 && replies.isEmpty());
     }
+=======
+>>>>>>> c3a50693 (bluetooth: support CarPlay RFCOMM hot reattach, idle 250ms polling, and focus preservation (#4746))
 }
