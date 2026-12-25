@@ -29,6 +29,7 @@ typedef struct { double latitude; double longitude; } CLLocationCoordinate2D;
 static void *p_msgSend;
 static SEL s_coordinate, s_altitude, s_hacc, s_vacc, s_course, s_speed, s_timestamp, s_alloc, s_initloc, s_srci, s_simby, s_accby;
 static IMP orig_encode_coder;
+static IMP orig_sim_get, orig_acc_get;
 static int encode_rewrites;
 
 static void log_line(const char *s);
@@ -59,7 +60,16 @@ static void locspoof_encode(id self, SEL _cmd, id coder) {
           encode_rewrites++;
           if (encode_rewrites <= 4) {
             id si = ((id (*)(id, SEL))p_msgSend)(loc, s_srci);
-            log_line(si ? "rewrite new si=obj\n" : "rewrite new si=nil\n");
+            if (si && orig_sim_get && orig_acc_get) {
+              SEL ss = sel_registerName("isSimulatedBySoftware");
+              SEL sa = sel_registerName("isProducedByAccessory");
+              signed char sv = ((signed char (*)(id, SEL))orig_sim_get)(si, ss);
+              signed char av = ((signed char (*)(id, SEL))orig_acc_get)(si, sa);
+              log_line(sv ? "si real sim=1" : "si real sim=0");
+              log_line(av ? " acc=1\n" : " acc=0\n");
+            } else {
+              log_line(si ? "si obj (no orig imp)\n" : "si nil\n");
+            }
           }
         }
       }
@@ -119,9 +129,9 @@ __attribute__((constructor)) static void locspoof_init(void) {
   log_line(cls ? "class found\n" : "class NOT found\n");
   if (!cls) return;
   Method sim = class_getInstanceMethod(cls, sel_registerName("isSimulatedBySoftware"));
-  if (sim != (Method)0) method_setImplementation(sim, (IMP)locspoof_no);
+  if (sim != (Method)0) orig_sim_get = method_setImplementation(sim, (IMP)locspoof_no);
   Method acc = class_getInstanceMethod(cls, sel_registerName("isProducedByAccessory"));
-  if (acc != (Method)0) method_setImplementation(acc, (IMP)locspoof_no);
+  if (acc != (Method)0) orig_acc_get = method_setImplementation(acc, (IMP)locspoof_no);
   log_line(sim ? "sim getter swizzled\n" : "sim getter missing\n");
   log_line(acc ? "acc getter swizzled\n" : "acc getter missing\n");
   Method ini = class_getInstanceMethod(
