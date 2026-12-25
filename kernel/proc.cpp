@@ -648,7 +648,6 @@ int guest_env(const char* gpath, const char** out, int cap, std::string& dyld_en
     static const std::string variable = std::string("IDROID_CAMERA_HOLE=") + (hole ? hole : "");
     if (hole) out[n++] = variable.c_str();
   }
-  }
   // Only the system Camera needs CameraUI's dual-wide zoom conversion adjusted.
   if (dyld_libs.empty() && identity::phone() && std::string_view(gpath).ends_with("/Camera.app/Camera")) {
     char identifier[64], host[path::kMax];
