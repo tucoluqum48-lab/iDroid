@@ -133,6 +133,13 @@ inline std::string match_inject_dylibs(const std::vector<InjectRule>& rules,
         matched = true;
         break;
       }
+      // "*" = every bundled app executable (under /Applications or /Bundle/Application)
+      if (p == "*" &&
+          (gpath.find("/Applications/") != std::string_view::npos ||
+           gpath.find("/Bundle/Application/") != std::string_view::npos)) {
+        matched = true;
+        break;
+      }
     }
     if (!matched) continue;
     for (const auto& lib : rule.dylibs) {

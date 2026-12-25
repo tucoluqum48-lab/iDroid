@@ -34,6 +34,57 @@ static int encode_rewrites;
 
 static void log_line(const char *s);
 
+/* Hide this dylib from dyld image enumeration: apps that walk
+ * _dyld_image_count()/_dyld_get_image_name() (jailbreak / injection checks) must not
+ * see libidroid_locspoof.dylib. The __interpose entries rebind those symbols in every
+ * image that looks them up; our own calls still reach the real functions. */
+extern unsigned int _dyld_image_count(void);
+extern const char *_dyld_get_image_name(unsigned int index);
+extern const void *_dyld_get_image_header(unsigned int index);
+extern long _dyld_get_image_vmaddr_slide(unsigned int index);
+
+static int locspoof_image_index(void) {
+  unsigned int n = _dyld_image_count();
+  for (unsigned int i = 0; i < n; i++) {
+    const char *nm = _dyld_get_image_name(i);
+    if (!nm) continue;
+    const char *tag = "libidroid_locspoof.dylib";
+    for (const char *q = nm; *q; q++) {
+      int k = 0;
+      while (tag[k] && q[k] == tag[k]) k++;
+      if (tag[k] == 0) return (int)i;
+    }
+  }
+  return -1;
+}
+static unsigned int locspoof_img_count(void) {
+  unsigned int n = _dyld_image_count();
+  if (n && locspoof_image_index() >= 0) n--;
+  return n;
+}
+static const char *locspoof_img_name(unsigned int i) {
+  int k = locspoof_image_index();
+  if (k >= 0 && (int)i >= k) i++;
+  return _dyld_get_image_name(i);
+}
+static const void *locspoof_img_header(unsigned int i) {
+  int k = locspoof_image_index();
+  if (k >= 0 && (int)i >= k) i++;
+  return _dyld_get_image_header(i);
+}
+static long locspoof_img_slide(unsigned int i) {
+  int k = locspoof_image_index();
+  if (k >= 0 && (int)i >= k) i++;
+  return _dyld_get_image_vmaddr_slide(i);
+}
+#define LOCSPOOF_INTERPOSE(repl, replacee) \
+  __attribute__((used)) static struct { const void *r; const void *e; } _interpose_##replacee \
+      __attribute__((section("__DATA,__interpose"))) = { (const void *)(unsigned long)&repl, (const void *)(unsigned long)&replacee };
+LOCSPOOF_INTERPOSE(locspoof_img_count, _dyld_image_count)
+LOCSPOOF_INTERPOSE(locspoof_img_name, _dyld_get_image_name)
+LOCSPOOF_INTERPOSE(locspoof_img_header, _dyld_get_image_header)
+LOCSPOOF_INTERPOSE(locspoof_img_slide, _dyld_get_image_vmaddr_slide)
+
 /* Outbound fix serialisation: build a fresh CLLocation through the public
  * initializer (its sourceInformation is nil, which is what a CLLocation built
  * by anyone else looks like) and let the original encoder archive that one.
@@ -126,8 +177,8 @@ static id locspoof_source_init_logged(id self, SEL _cmd, signed char sim, signed
 
 __attribute__((constructor)) static void locspoof_init(void) {
   Class cls = objc_getClass("CLLocationSourceInformation");
-  log_line(cls ? "class found\n" : "class NOT found\n");
   if (!cls) return;
+  log_line("class found\n");
   Method sim = class_getInstanceMethod(cls, sel_registerName("isSimulatedBySoftware"));
   if (sim != (Method)0) orig_sim_get = method_setImplementation(sim, (IMP)locspoof_no);
   Method acc = class_getInstanceMethod(cls, sel_registerName("isProducedByAccessory"));
