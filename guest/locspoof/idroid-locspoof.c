@@ -21,6 +21,47 @@ extern int open(const char *path, int flags, ...);
 extern long write(int fd, const void *buf, unsigned long len);
 extern int close(int fd);
 
+extern void *dlsym(void *handle, const char *symbol);
+#define RTLD_DEFAULT ((void *)-2)
+
+typedef struct { double latitude; double longitude; } CLLocationCoordinate2D;
+
+static void *p_msgSend;
+static SEL s_coordinate, s_altitude, s_hacc, s_vacc, s_course, s_speed, s_timestamp, s_alloc, s_initloc;
+static IMP orig_encode_coder;
+static int encode_rewrites;
+
+/* Outbound fix serialisation: build a fresh CLLocation through the public
+ * initializer (its sourceInformation is nil, which is what a CLLocation built
+ * by anyone else looks like) and let the original encoder archive that one.
+ * Without this the daemon's CLSimulationManager fix carries a simulated
+ * CLLocationSourceInformation that apps read as isSimulatedBySoftware=YES. */
+static void locspoof_encode(id self, SEL _cmd, id coder) {
+  id use = self;
+  if (self && p_msgSend) {
+    CLLocationCoordinate2D c = ((CLLocationCoordinate2D (*)(id, SEL))p_msgSend)(self, s_coordinate);
+    if (c.latitude >= -90.0 && c.latitude <= 90.0 && c.longitude >= -180.0 && c.longitude <= 180.0) {
+      double alt = ((double (*)(id, SEL))p_msgSend)(self, s_altitude);
+      double hacc = ((double (*)(id, SEL))p_msgSend)(self, s_hacc);
+      double vacc = ((double (*)(id, SEL))p_msgSend)(self, s_vacc);
+      double course = ((double (*)(id, SEL))p_msgSend)(self, s_course);
+      double speed = ((double (*)(id, SEL))p_msgSend)(self, s_speed);
+      id ts = ((id (*)(id, SEL))p_msgSend)(self, s_timestamp);
+      Class loccls = objc_getClass("CLLocation");
+      id obj = ((id (*)(id, SEL))p_msgSend)((id)loccls, s_alloc);
+      if (obj) {
+        id loc = ((id (*)(id, SEL, CLLocationCoordinate2D, double, double, double, double, double, id))p_msgSend)(
+            obj, s_initloc, c, alt, hacc, vacc, course, speed, ts);
+        if (loc) {
+          use = loc;
+          if (encode_rewrites < 4) { encode_rewrites++; log_line("encode rewrite\n"); }
+        }
+      }
+    }
+  }
+  if (orig_encode_coder) ((void (*)(id, SEL, id))orig_encode_coder)(use, _cmd, coder);
+}
+
 static void log_line(const char *s) {
   int fd = open(LOCSPOOF_LOG, 0x209 /*O_WRONLY|O_CREAT|O_APPEND (Darwin: O_CREAT 0x200, O_APPEND 0x8)*/, 0644);
   if (fd < 0) return;
@@ -86,4 +127,22 @@ __attribute__((constructor)) static void locspoof_init(void) {
   } else {
     log_line("source init missing\n");
   }
+
+  p_msgSend = dlsym(RTLD_DEFAULT, "objc_msgSend");
+  if (!p_msgSend) { log_line("objc_msgSend missing\n"); return; }
+  Class loccls = objc_getClass("CLLocation");
+  if (!loccls) { log_line("CLLocation class missing\n"); return; }
+  Method em = class_getInstanceMethod(loccls, sel_registerName("encodeWithCoder:"));
+  if (!em) { log_line("encodeWithCoder missing\n"); return; }
+  s_coordinate = sel_registerName("coordinate");
+  s_altitude = sel_registerName("altitude");
+  s_hacc = sel_registerName("horizontalAccuracy");
+  s_vacc = sel_registerName("verticalAccuracy");
+  s_course = sel_registerName("course");
+  s_speed = sel_registerName("speed");
+  s_timestamp = sel_registerName("timestamp");
+  s_alloc = sel_registerName("alloc");
+  s_initloc = sel_registerName("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:speed:timestamp:");
+  orig_encode_coder = method_setImplementation(em, (IMP)locspoof_encode);
+  log_line("encodeWithCoder hook installed\n");
 }
