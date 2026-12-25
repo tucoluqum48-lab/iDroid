@@ -31,6 +31,8 @@ static SEL s_coordinate, s_altitude, s_hacc, s_vacc, s_course, s_speed, s_timest
 static IMP orig_encode_coder;
 static int encode_rewrites;
 
+static void log_line(const char *s);
+
 /* Outbound fix serialisation: build a fresh CLLocation through the public
  * initializer (its sourceInformation is nil, which is what a CLLocation built
  * by anyone else looks like) and let the original encoder archive that one.
