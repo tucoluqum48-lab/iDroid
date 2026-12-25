@@ -20,6 +20,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// iDroid Ultra fork customization (not in upstream tiann/iDroid — keep it across
+// upstream syncs; losing it breaks Apple ID / iCloud / App Store / APNs sign-in):
+// ensures the store directories exist and writes the default Anisette server URL
+// (http://127.0.0.1:6969) and CDP guard config (hakios_sapd/*) when absent.
+//
 // ensureStorePaths creates the directories and default config files needed by
 // Apple ID / iCloud / App Store / APNs daemons if absent, leaving any existing
 // credentials or user-modified configs untouched.

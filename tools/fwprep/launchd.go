@@ -17,6 +17,20 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
+// ---------------------------------------------------------------------------
+// iDroid Ultra fork customizations — keep them across upstream syncs.
+// Upstream tiann/iDroid's fwprep overwrote them once and iCloud / Apple ID
+// sign-in broke.  Fork-only in this file:
+//   * "com.apple.apsd" kept enabled (the keep map entry; upstream's map has no
+//     such entry — upstream only keeps apsd in accountServiceLabels).
+//   * the com.redwood.anisetted LaunchDaemon: anisettedJobKey / anisettedJob()
+//     / the anisetted block in ensureOwnJobs, running /usr/libexec/redwood_anisetted.
+//   * ownJobsStamp includes the anisetted job (its `ani=` field), so an old
+//     launchd cache is rewritten (`own-v2`).
+//   * hasNativeJobs must not treat anisettedJobKey as a firmware job.
+// Do not "simplify" these to match upstream.
+// ---------------------------------------------------------------------------
+
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
 const launchdPruneVersion = "p1-2-v39\n"
@@ -271,7 +285,6 @@ var accountServiceLabels = []string{
 	"com.apple.icloud.searchpartyd",
 }
 
-
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them
 // out of disabled.plist again on roots that have them there.
 //
@@ -511,9 +524,10 @@ var launchdCoreKeepLabels = map[string]bool{
 	"com.apple.PerfPowerServices":              true,
 	"com.apple.seld":                           true,
 	"com.apple.aonsensed":                      true,
-	"com.apple.apsd":                           true,
-	"dev.idroid.installd":                      true,
-	"com.redwood.anisetted":                    true,
+	// iDroid Ultra fork: keep apsd enabled (Apple ID / APNs sign-in). Not in upstream's keep map.
+	"com.apple.apsd":        true,
+	"dev.idroid.installd":   true,
+	"com.redwood.anisetted": true,
 }
 
 const launchdCacheSumFile = ".launchd.sha256"
@@ -566,7 +580,7 @@ func hasNativeJobs(jobs map[string]any) bool {
 	for key, raw := range jobs {
 		if _, ok := raw.(map[string]any); ok &&
 			!strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") &&
-			key != anisettedJobKey {
+			key != anisettedJobKey { // iDroid Ultra fork: our anisetted job is not firmware
 			return true
 		}
 	}
@@ -727,7 +741,8 @@ func pruneLaunchdCache(root string) error {
 			_ = os.Remove(p)
 		}
 	}
-	return writeFileAtomic(stampPath, []byte(wantStamp))}
+	return writeFileAtomic(stampPath, []byte(wantStamp))
+}
 
 // On a watch the system application is Carousel, and the daemons that keep a phone in
 // touch with its watch are the watch's own: they stay.
@@ -855,6 +870,8 @@ const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
 const locationJobKey = "/System/Library/LaunchDaemons/dev.idroid.location.plist"
 const cellularJobKey = "/System/Library/LaunchDaemons/dev.idroid.cellular.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
+
+// iDroid Ultra fork: anisette helper daemon (keep across upstream syncs).
 const anisettedJobKey = "/System/Library/LaunchDaemons/com.redwood.anisetted.plist"
 
 func installerJob() map[string]any {
@@ -868,6 +885,7 @@ func installerJob() map[string]any {
 	}
 }
 
+// iDroid Ultra fork: com.redwood.anisetted job — runs /usr/libexec/redwood_anisetted.
 func anisettedJob() map[string]any {
 	return map[string]any{
 		"Label":            "com.redwood.anisetted",
@@ -900,6 +918,8 @@ func cellularJob() map[string]any {
 	}
 }
 
+// iDroid Ultra fork: this stamp covers anisettedJob and cellularJob too (ani=/cell=
+// fields); bump it whenever any of the fork jobs changes.
 // Bump whenever installerJob, locationJob, anisettedJob, or the DNS job definition changes.
 const ownJobsStampVersion = "own-v2"
 
@@ -996,6 +1016,7 @@ func ownJobs(root string, lds map[string]any) bool {
 		services[service] = true
 		changed = true
 	}
+	// iDroid Ultra fork: install the anisetted job whenever its binary is present.
 	_, anisetteErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted"))
 	if anisetteErr == nil {
 		job := anisettedJob()
