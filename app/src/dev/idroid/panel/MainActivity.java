@@ -398,10 +398,6 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         pinAttemptedThisVisit = savedInstanceState != null && savedInstanceState.getBoolean("pin_attempted");
-        if (WatchActivity.companion && (!WatchActivity.available(this) || Setup.needed(this))) {
-            finish();
-            return;
-        }
         visible = self;
         if (!Device.current(this).wifiBridge()) WifiLink.stop();
         if (Setup.needed(this)) {  // a device not set up yet: the guide first
@@ -1339,7 +1335,6 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         resumed = false;
         UltraClipSync.stop();
-        pinAttemptedThisResume = false;
         ultraHandler.removeCallbacks(ultraGuard);
         GestureShield.onPause();
         bluetooth.focus(false);
