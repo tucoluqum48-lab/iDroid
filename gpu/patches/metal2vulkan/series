@@ -83,3 +83,4 @@ Runtime-retry-one-allocation-without-the-capture-rep.patch
 Disable-bufferDeviceAddressCaptureReplay-on-Qualcomm.patch
 Runtime-keep-renderable-two-plane-XR10-surface-targe.patch
 Allow-unordered-in-place-shader-blends-on-BGRA10_XR.patch
+Runtime-query-the-copy-aspect-for-linear-image-align.patch
