@@ -80,3 +80,4 @@ Use-in-place-XR-blending-past-the-dual-source-attach.patch
 The-input-attachment-reads-row-covers-every-Qualcomm.patch
 Refresh-shader-API-and-runtime-records-for-the-rebas.patch
 Runtime-retry-one-allocation-without-the-capture-rep.patch
+Disable-bufferDeviceAddressCaptureReplay-on-Qualcomm.patch
