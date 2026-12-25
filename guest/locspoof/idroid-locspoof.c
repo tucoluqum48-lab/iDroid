@@ -22,7 +22,7 @@ extern long write(int fd, const void *buf, unsigned long len);
 extern int close(int fd);
 
 static void log_line(const char *s) {
-  int fd = open(LOCSPOOF_LOG, 0x441 /*O_WRONLY|O_CREAT|O_APPEND*/, 0644);
+  int fd = open(LOCSPOOF_LOG, 0x209 /*O_WRONLY|O_CREAT|O_APPEND (Darwin: O_CREAT 0x200, O_APPEND 0x8)*/, 0644);
   if (fd < 0) return;
   long n = 0;
   while (s[n]) n++;
