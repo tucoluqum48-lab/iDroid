@@ -5,7 +5,7 @@
 // (LocationLink -> IDLC -> idroid-location's CLSimulationManager), which is what locationd
 // turns into a simulated location; only the source information the daemon hands out is
 // cleared here, inside locationd, so app processes carry no injected library at all.
-#define LOCSPOOF_LOG "/private/var/idroid/locspoof.log"
+#define LOCSPOOF_LOG "/private/var/tmp/locspoof.log"
 
 typedef void *id;
 typedef void *SEL;
