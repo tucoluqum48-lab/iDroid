@@ -32,6 +32,7 @@
 #include "darwin.h"
 #include "diskimage.h"
 #include "download.h"
+#include "kevent.h"
 #include "loader.h"
 #include "log.h"
 #include "memobj.h"
@@ -3227,6 +3228,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       const size_t bytes = static_cast<size_t>(nfds) * sizeof(struct pollfd);
       if (nfds > 0 && !copy_in(fds, a[0], bytes)) { *out = Sys::fail(d::EFAULT_); return true; }
       for (uint32_t i = 0; i < nfds; ++i) {
+        kevent::prepare_poll_fd(fds[i].fd);
         orig_events[i] = fds[i].events;
         fds[i].events = static_cast<short>((fds[i].events & 0x3f) | ((fds[i].events & 0xc0) ? POLLIN : 0));
       }
@@ -3304,7 +3306,10 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         short ev = 0;
         for (int k = 0; k < 3; ++k)
           if (sets[k] && (sets[k][fd / 8] >> (fd % 8) & 1)) ev |= kEv[k];
-        if (ev) push_fd(fd, ev);
+        if (ev) {
+          kevent::prepare_poll_fd(fd);
+          push_fd(fd, ev);
+        }
       }
       struct pollfd* fds = heap_fds.empty() ? stack_fds : heap_fds.data();
       int r;
@@ -3364,16 +3369,19 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     // umask_extended(newmask, xsecurity): XNU sets the mask and does not look at xsecurity, so
     // not even a filesec of another magic fails it. mkfifo_extended(path, uid, gid, mode,
     // xsecurity): as mkdir_extended, the ACL is checked and not kept, uid and gid only audited.
+    // mkfifoat(fd, path, mode): mkfifo with the name looked up from a directory's descriptor,
+    // as mkdirat is to mkdir.
     case B_umask: case B_umask_extended:
       *out = Sys::ok(umask(static_cast<mode_t>(a[0])));
       return true;
-    case B_mkfifo: case B_mkfifo_extended: {
+    case B_mkfifo: case B_mkfifo_extended: case B_mkfifoat: {
+      const bool isat = n == B_mkfifoat;
       if (n == B_mkfifo_extended && (e = copy_in_filesec(a[4]))) { *out = Sys::fail(e); return true; }
-      if ((e = path::resolve(gstr(a[0]), false, hp))) { *out = Sys::fail(e); return true; }
+      if ((e = at(isat ? static_cast<int64_t>(a[0]) : d::AT_FDCWD_, a[isat ? 1 : 0], false, hp))) { *out = Sys::fail(e); return true; }
       if (sandbox::host_path_denied(hp, true)) { *out = Sys::fail(d::EPERM_); return true; }
       VolumePlaces places(hp);
       if (d::is_read_only_host_path(hp)) { *out = Sys::fail(d::EROFS_); return true; }
-      *out = host(mkfifo(hp, static_cast<mode_t>(a[n == B_mkfifo_extended ? 3 : 1])));
+      *out = host(mkfifo(hp, static_cast<mode_t>(a[isat ? 2 : n == B_mkfifo_extended ? 3 : 1])));
       return true;
     }
     case B_pathconf: case B_fpathconf: {

@@ -2155,6 +2155,7 @@ int control_to_host(int sock, uint64_t addr, uint32_t len, std::vector<uint8_t>&
         memcpy(&fd, cdata + 4 * i, 4);
         if (is_open_receiver(fd)) return d::EBADF_;
         if (torch::is_writable_fd(fd)) return d::EPERM_;
+        kevent::prepare_poll_fd(fd);
         fds.push_back(fd);
       }
     } else if (local_dgram(sock)) {
@@ -5238,12 +5239,27 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       Address addr;
       ssize_t r;
       if (recv) {
+        if (a[2] && !vm::range_in_guest(a[1], a[2])) {
+          if (!is_icmp_v4_fd(fd)) {
+            bool nonblock = (message_flags(a[3]) & MSG_DONTWAIT) != 0;
+            if (!nonblock) {
+              int fl = fcntl(fd, F_GETFL);
+              nonblock = fl >= 0 && (fl & O_NONBLOCK) != 0;
+            }
+            if (nonblock) {
+              char probe;
+              ssize_t pr = recvfrom(fd, &probe, 1, MSG_PEEK | MSG_DONTWAIT, nullptr, nullptr);
+              if (pr < 0) {
+                *out = host(pr);
+                return true;
+              }
+            }
+          }
+          *out = Sys::fail(d::EFAULT_);
+          return true;
+        }
         if (is_icmp_v4_fd(fd)) {
           if (a[2] > 65536) { *out = Sys::fail(d::EINVAL_); return true; }
-          if (a[2] && !vm::range_in_guest(a[1], a[2])) {
-            *out = Sys::fail(d::EFAULT_);
-            return true;
-          }
           std::vector<uint8_t> flat(a[2]);
           sockaddr_storage icmp_peer{};
           socklen_t icmp_peer_len = 0;
@@ -5325,6 +5341,10 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
                                 a[4] ? addr.ptr() : nullptr, a[4] ? addr.len : 0);
         }
         *out = host(sr);
+        return true;
+      }
+      if (!e && a[2] && !vm::range_in_guest(a[1], a[2])) {
+        *out = Sys::fail(d::EFAULT_);
         return true;
       }
       if (!e && is_icmp_v6_fd(fd) && a[2] >= 8) {
