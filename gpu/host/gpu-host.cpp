@@ -427,7 +427,7 @@ class Host {
       for (size_t i = 0; i < kInFlightMax; ++i) {
         InFlightCall& c = inflight_[i];
         if (c.started_ns == 0) continue;
-        const uint64_t age = now - c.started_ns;
+        const uint64_t age = now > c.started_ns ? now - c.started_ns : 0;  // a backwards clock is no stall
         if (age < 3000000000ull) continue;
         if (c.warned_ns != 0 && now - c.warned_ns < 30000000000ull) continue;
         c.warned_ns = now;

@@ -2141,6 +2141,24 @@ void shed_under_pressure() {
     return;
   }
   const long pct = pressure.level;
+  // A memory line every 5 s in files/memstat.log (cwd is the app's files dir), appended and
+  // rotated past 2 MB: after a freeze that takes the whole phone, ikernel.log is truncated
+  // by the next boot and the state just before it is gone.
+  {
+    static std::atomic<int64_t> last_memlog_ns{0};
+    int64_t lm = last_memlog_ns.load();
+    if (now - lm >= 5000000000LL && last_memlog_ns.compare_exchange_strong(lm, now)) {
+      long size = 0;
+      struct stat st;
+      if (stat("memstat.log", &st) == 0) size = (long)st.st_size;
+      if (FILE* f = fopen("memstat.log", size > 2000000 ? "w" : "a")) {
+        fprintf(f, "%lld pct=%ld avail=%ld total=%ld swap_free=%ld swap_total=%ld\n",
+                (long long)(now / 1000000000LL), pct, avail_kb, total_kb, swap_free_kb,
+                swap_total_kb);
+        fclose(f);
+      }
+    }
+  }
 
   // On Android hosts with large ZRAM (8-16 GB), kswapd compresses anonymous guest pages into
   // swap so MemAvailable stays near 18-25% even while dozens of idle widget/poster .appex
