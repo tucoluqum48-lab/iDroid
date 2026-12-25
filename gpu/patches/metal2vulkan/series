@@ -81,3 +81,4 @@ The-input-attachment-reads-row-covers-every-Qualcomm.patch
 Refresh-shader-API-and-runtime-records-for-the-rebas.patch
 Runtime-retry-one-allocation-without-the-capture-rep.patch
 Disable-bufferDeviceAddressCaptureReplay-on-Qualcomm.patch
+Runtime-keep-renderable-two-plane-XR10-surface-targe.patch
