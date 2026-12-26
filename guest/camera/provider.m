@@ -58,6 +58,9 @@ struct StreamState {
   bool hasStillOutput;
   bool outputsChanged;
   int width, height;
+  int maxFrameRate;
+  int requestedMinFps;
+  int requestedMaxFps;
   bool front;
   /* The kernel device the stream opens (its byte to the app: 5 back, 6 ultra wide, 7 front),
      the Fig port type and the profile's uniqueName (fwprep's iDroidStream, iDroidPortType). */
@@ -65,6 +68,8 @@ struct StreamState {
   CFStringRef port;
   CFStringRef unique;
   int control; /* fd + 1 while active, zero-initialized by Core Media */
+  uint8_t bias, point, focusPoint, exposurePoint;
+  uint16_t cropWidth, cropHeight;
   int torchFd; /* /dev/idroid-torch fd + 1 while active */
   float torchLevel;
   bool torchConfirmedOn;
@@ -300,7 +305,9 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
   (void)a;
   *out = NULL;
   struct StreamState *state = CMBaseObjectGetDerivedStorage(o);
-  enum { minFrameRate = 15, maxFrameRate = 30 };
+  const int minFrameRate = 15;
+  const int defaultMaxFrameRate = 30;
+  const int supportedMaxFrameRate = state->maxFrameRate >= 60 ? 60 : 30;
   NSDictionary *empty = [NSDictionary dictionary];
   NSDictionary *configuration =
       @{@"Width" : @(state->width),
@@ -315,10 +322,11 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     @"VideoOutputHandlers" : [NSDictionary dictionary],
     @"VideoOutputsEnabled" : [NSDictionary dictionary],
     @"MinimumFrameRate" : @(minFrameRate),
-    @"MaximumFrameRate" : @(maxFrameRate),
+    @"MaximumFrameRate" : @(defaultMaxFrameRate),
 
     @"SupportedColorSpaces" : @[ @0 ],
     @"FormatIndex" : @0,
+    @"ExposureBias" : @256,
     @"PortType" : (NSString *)state->port,
     @"UniqueID" : (NSString *)state->unique
   };
@@ -348,6 +356,8 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     if (torch_host_has_flash(state))
       props[@"TorchLevel"] = [NSDictionary dictionary];
     props[@"StillImageCaptureNow"] = [NSDictionary dictionary];
+    for (NSString *name in @[@"AEWindowParams", @"AFWindowParams", @"AutoFocusNow"])
+      props[name] = empty;
     props[@"SupportedFormatsArray"] = [NSDictionary dictionary];
     *out = CFRetain((CFTypeRef)props);
     return 0;
@@ -377,7 +387,7 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
         @"SensorWidth" : @(state->width),
         @"SensorHeight" : @(state->height),
         @"FormatDescription" : (id)fmt,
-        @"VideoMaxFrameRate" : @(maxFrameRate),
+        @"VideoMaxFrameRate" : @(supportedMaxFrameRate),
         @"VideoMinFrameRate" : @(minFrameRate),
         // Without this, AVCaptureDeviceFormat.maxExposureDuration is zero.
         // Round up to whole microseconds; Fig caps it at exactly 1/minFrameRate.
@@ -389,6 +399,123 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
   }
   return *out ? 0 : -12784;
 }
+// Under the stream lock. A point carries the PrimaryScaler's source crop
+// in delivered pixels (two big-endian shorts). Wait for it on each open.
+static void send_command(struct StreamState *state, uint8_t command) {
+  if (!state->control || !command) return;
+  if (command >= 128 && !state->cropWidth) return;
+  uint8_t bytes[] = {command, state->cropWidth >> 8, state->cropWidth & 255,
+                     state->cropHeight >> 8, state->cropHeight & 255};
+  size_t length = command >= 128 ? sizeof(bytes) : 1;
+  int fd = state->control - 1;
+  ssize_t n;
+  do {
+    n = send(fd, bytes, length, MSG_DONTWAIT);
+  } while (n < 0 && errno == EINTR);
+  // A later shutter must never be consumed as part of a truncated point.
+  if (n > 0 && (size_t)n < length) shutdown(fd, SHUT_WR);
+}
+
+static void send_target_fps_locked(struct StreamState *state) {
+  if (!state->control) return;
+  int cap = state->maxFrameRate >= 60 ? 60 : 30;
+  int maxFps = state->requestedMaxFps > 0 ? state->requestedMaxFps : 30;
+  if (maxFps > cap) maxFps = cap;
+  int minFps = state->requestedMinFps > 0 ? state->requestedMinFps : 15;
+  if (minFps > maxFps) minFps = maxFps;
+  int fd = state->control - 1;
+  // Opcode 3 (distinct from 1=shutter, 2=CLEAR_POINT, 64..127=EV, 128..255=tap point).
+  uint8_t cmd[3] = {3, (uint8_t)minFps, (uint8_t)maxFps};
+  size_t sent = 0;
+  int waits = 0;
+  while (sent < sizeof(cmd)) {
+    ssize_t n;
+    do {
+      n = send(fd, cmd + sent, sizeof(cmd) - sent, MSG_DONTWAIT);
+    } while (n < 0 && errno == EINTR);
+    if (n > 0) {
+      sent += (size_t)n;
+      continue;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      if (sent == 0 && waits >= 1) return;
+      if (waits >= 3) break;
+      waits++;
+      struct pollfd pfd = {fd, POLLOUT, 0};
+      if (poll(&pfd, 1, sent == 0 ? 20 : 50) <= 0 || !(pfd.revents & POLLOUT)) break;
+      continue;
+    }
+    break;
+  }
+  // A later command must never be consumed as part of a truncated frame-rate packet.
+  if (sent > 0 && sent < sizeof(cmd)) shutdown(fd, SHUT_WR);
+}
+
+static void start_controls(struct StreamState *state, int fd) {
+  state->control = fd + 1;
+  state->cropWidth = state->cropHeight = 0;
+  send_command(state, state->bias);
+}
+
+static void preview_crop(struct StreamState *state, uint16_t width, uint16_t height) {
+  if (state->cropWidth == width && state->cropHeight == height) return;
+  state->cropWidth = width;
+  state->cropHeight = height;
+  send_command(state, state->point);
+}
+
+static void send_metering(struct StreamState *state, CFStringRef key, id value) {
+  uint8_t command;
+  // Observed on 24B156. Fig sends a linear gain (256 at 0 EV, 1024
+  // at +2 EV) and windows in thousandths of the delivered frame.
+  if (CFEqual(key, CFSTR("AutoFocusNow"))) {
+    if ([value isKindOfClass:[NSNumber class]] && [value boolValue])
+      send_command(state, state->point);
+    return;
+  }
+  if (CFEqual(key, CFSTR("ExposureBias"))) {
+    if (!value) {
+      if (state->bias) send_command(state, 96);  // zero EV on the live stream
+      state->bias = 0;
+      return;
+    }
+    if (![value isKindOfClass:[NSNumber class]]) return;
+    double gain = [value doubleValue];
+    if (!isfinite(gain) || gain <= 0) return;
+    double ev = log2(gain / 256.0);
+    command = 96 + lround(fmax(-5, fmin(5, ev)) * 6);
+    if (command == state->bias) return;
+  } else if (CFEqual(key, CFSTR("AFWindowParams")) ||
+             CFEqual(key, CFSTR("AEWindowParams"))) {
+    bool focus = CFEqual(key, CFSTR("AFWindowParams"));
+    uint8_t *point = focus ? &state->focusPoint : &state->exposurePoint;
+    if (focus && [value isKindOfClass:[NSArray class]]) value = [value firstObject];
+    if (!value) {
+      *point = 0;
+      uint8_t remaining = focus ? state->exposurePoint : state->focusPoint;
+      if (state->point == remaining) return;
+      state->point = remaining;
+      // CameraMetering.CLEAR_POINT has no crop payload and triggers no tap.
+      send_command(state, remaining ? remaining : 2);
+      return;
+    }
+    if (![value isKindOfClass:[NSDictionary class]]) return;
+    for (NSString *field in @[@"hStart", @"vStart", @"width", @"height"])
+      if (![value[field] isKindOfClass:[NSNumber class]]) return;
+    double x = [value[@"hStart"] doubleValue], y = [value[@"vStart"] doubleValue];
+    double w = [value[@"width"] doubleValue], h = [value[@"height"] doubleValue];
+    if (!(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1000 && y + h <= 1000)) return;
+    double u = (x + w / 2) / 1000, v = (y + h / 2) / 1000;
+    command = 128 + lround(u * 15) * 8 + lround(v * 7);
+    *point = command;
+  } else {
+    return;
+  }
+  if (command >= 128) state->point = command;
+  else state->bias = command;
+  send_command(state, command);
+}
+
 static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   if (CFEqual(k, CFSTR("FormatIndex")))
     return [(NSNumber *)v intValue] == 0 ? 0 : -12784;
@@ -417,11 +544,27 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
       CFEqual(k, CFSTR("VideoOutputHandlers")) ||
       CFEqual(k, CFSTR("VideoOutputConfigurations")))
     state->outputsChanged = true;
+  send_metering(state, k, (id)v);
   old = [state->properties[(NSString *)k] retain];
   if (v)
     state->properties[(NSString *)k] = (id)v;
   else
     [state->properties removeObjectForKey:(NSString *)k];
+  if (CFEqual(k, CFSTR("MinimumFrameRate")) || CFEqual(k, CFSTR("MaximumFrameRate"))) {
+    int cap = state->maxFrameRate >= 60 ? 60 : 30;
+    int val = 0;
+    if (v && [(id)v respondsToSelector:@selector(doubleValue)]) {
+      double d = [(id)v doubleValue];
+      if (!isnan(d) && !isinf(d) && d > 0.0) val = (int)lround(d);
+    }
+    if (val < 0) val = 0;
+    if (val > cap) val = cap;
+    if (CFEqual(k, CFSTR("MinimumFrameRate")))
+      state->requestedMinFps = val;
+    else
+      state->requestedMaxFps = val;
+    send_target_fps_locked(state);
+  }
   pthread_mutex_unlock(&state->lock);
   [old release];
   return 0;
@@ -458,7 +601,8 @@ static int stop_stream(CFTypeRef stream) {
   pthread_mutex_unlock(&state->lock);
   return 0;
 }
-static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, size_t height) {
+static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, size_t height,
+                       uint16_t *cropW, uint16_t *cropH) {
   const size_t dstWidth = planes[0].width, dstHeight = planes[0].height;
   size_t cropWidth = width, cropHeight = height;
   if (width * dstHeight > height * dstWidth)
@@ -469,6 +613,8 @@ static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, si
   const size_t left = ((width - cropWidth) / 2) & ~(size_t)1;
   const size_t top = ((height - cropHeight) / 2) & ~(size_t)1;
   if (!cropWidth || !cropHeight) return false;
+  *cropW = cropWidth;
+  *cropH = cropHeight;
   vImage_Error err = kvImageNoError;
   for (size_t p = 0; p < 2 && !err; ++p) {
     size_t subsample = p ? 2 : 1;
@@ -487,7 +633,8 @@ static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, si
   return err == kvImageNoError;
 }
 
-static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size_t height) {
+static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size_t height,
+                      uint16_t *cropW, uint16_t *cropH) {
   if (CVPixelBufferGetPlaneCount(pixel) != 2 || CVPixelBufferLockBaseAddress(pixel, 0))
     return false;
   vImage_Buffer planes[2];
@@ -496,7 +643,7 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size
                                  CVPixelBufferGetHeightOfPlane(pixel, p),
                                  CVPixelBufferGetWidthOfPlane(pixel, p),
                                  CVPixelBufferGetBytesPerRowOfPlane(pixel, p)};
-  bool ok = scale_nv12(planes, bytes, width, height);
+  bool ok = scale_nv12(planes, bytes, width, height, cropW, cropH);
   CVPixelBufferUnlockBaseAddress(pixel, 0);
   return ok;
 }
@@ -526,7 +673,7 @@ static bool supported_size(struct FrameSize size) {
 struct NV12Scratch { uint8_t *bytes; size_t capacity; };
 
 static bool fill_bgra(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size_t height,
-                      struct NV12Scratch *scratch) {
+                      struct NV12Scratch *scratch, uint16_t *cropW, uint16_t *cropH) {
   size_t w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel);
   vImage_Buffer planes[2] = {{bytes, height, width, width},
                              {bytes + width * height, height / 2, width / 2, width}};
@@ -543,7 +690,7 @@ static bool fill_bgra(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size
     uint8_t *data = scratch->bytes;
     planes[0] = (vImage_Buffer){data, h, w, w};
     planes[1] = (vImage_Buffer){data + w * h, h / 2, w / 2, w};
-    if (!scale_nv12(planes, bytes, width, height)) return false;
+    if (!scale_nv12(planes, bytes, width, height, cropW, cropH)) return false;
   }
   if (CVPixelBufferLockBaseAddress(pixel, 0)) return false;
   bool ok = nv12_to_bgra(planes, pixel, kvImage_YpCbCrToARGBMatrix_ITU_R_601_4, false);
@@ -576,7 +723,7 @@ static NSArray *stream_outputs(NSDictionary *props, bool *hasStill, bool startin
     }
     *hasStill |= still;
     NSDictionary *output = @{@"BufferPool" : pool, @"PixelBufferHandler" : block,
-                             @"StillImage" : @(still)};
+                             @"StillImage" : @(still), @"Preview" : @(preview)};
     if (preview)
       [outputs insertObject:output atIndex:0];
     else
@@ -610,8 +757,9 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
     // Bound the backlog without limiting individual still requests.
     NSDictionary *captureLimits = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @6};
     // VT holds source buffers while MediaCodec starts and returns its parameter sets.
-    // Allow up to 400 ms more at 30 fps, including the first replies after setup.
-    NSDictionary *startupLimits = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @18};
+    // Keep 18 buffers for 30 fps (~400 ms headroom) and allow 32 only for 60 fps (~500 ms).
+    NSDictionary *startupLimits30 = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @18};
+    NSDictionary *startupLimits60 = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @32};
     int drainFrames = 0;
     while (buf && active) {
       uint8_t tag = 0;
@@ -620,8 +768,10 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
       if (!read_all(fd, buf, 8 + (size_t)frameWidth * frameHeight * 3 / 2)) break;
       @autoreleasepool {
         NSArray *previous = nil;
+        bool highFps = false;
         pthread_mutex_lock(&state->lock);
         active = (state->session == session && state->control != 0);
+        highFps = (state->maxFrameRate >= 60 && state->requestedMaxFps == 60);
         if (active && (!outputs || state->outputsChanged)) {
           previous = outputs;
           outputs = [stream_outputs(state->properties, &state->hasStillOutput, false) retain];
@@ -639,6 +789,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
         CMTime pts = CMTimeAdd(base, CMTimeMake(ts - first, 1000000000));
         NSDictionary *limits = captureLimits;
         if (tag == 0) {
+          NSDictionary *startupLimits = highFps ? startupLimits60 : startupLimits30;
           if (cameraEncoderStarting()) {
             drainFrames = 3;
             limits = startupLimits;
@@ -658,14 +809,20 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
                   NULL, pool, still ? NULL : (CFDictionaryRef)limits, &pixel))
             continue;  // a busy pool must not starve the other consumers
           OSType format = CVPixelBufferGetPixelFormatType(pixel);
+          uint16_t cropW = frameWidth, cropH = frameHeight;
           bool nv12 = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
                       format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-          bool filled = nv12 ? fill_nv12(pixel, buf + 8, frameWidth, frameHeight)
+          bool filled = nv12 ? fill_nv12(pixel, buf + 8, frameWidth, frameHeight, &cropW, &cropH)
                              : !still && format == kCVPixelFormatType_32BGRA &&
-                                   fill_bgra(pixel, buf + 8, frameWidth, frameHeight, &scratch);
+                                   fill_bgra(pixel, buf + 8, frameWidth, frameHeight, &scratch, &cropW, &cropH);
           if (!filled) {
             CVPixelBufferRelease(pixel);
             continue;
+          }
+          if ([output[@"Preview"] boolValue]) {
+            pthread_mutex_lock(&state->lock);
+            if (state->session == session) preview_crop(state, cropW, cropH);
+            pthread_mutex_unlock(&state->lock);
           }
           if (nv12)
             CVBufferSetAttachment(pixel, kCVImageBufferYCbCrMatrixKey,
@@ -768,9 +925,11 @@ static int start_stream(CFTypeRef stream) {
   }
   uint64_t session = ++state->session;
   state->hasStillOutput = hasStillOutput;
-  state->control = control + 1;
+  start_controls(state, control);
   state->pumping = true;
   state->hasPumpThread = false;
+  if (state->requestedMaxFps > 0 || state->requestedMinFps > 0)
+    send_target_fps_locked(state);
   CFRetain(stream);
   pthread_mutex_unlock(&state->lock);
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
@@ -875,6 +1034,8 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     state->lockInit = true;
     state->width = [format[@"SensorWidth"] intValue];
     state->height = [format[@"SensorHeight"] intValue];
+    int maxFps = [format[@"MaxFrameRate"] intValue];
+    state->maxFrameRate = maxFps >= 60 ? 60 : 30;
     state->front = front;
     state->device = path;
     state->port = CFRetain((CFStringRef)port);
