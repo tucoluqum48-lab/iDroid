@@ -417,6 +417,7 @@ public final class MainActivity extends Activity {
         }
         try { PhoneBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "phone bridge", e); }
         try { CommBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "comm bridge", e); }
+        try { NotificationBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "notify bridge", e); }
         try { GalleryBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "gallery bridge", e); }
         displayManager = getSystemService(DisplayManager.class);
         powerManager = getSystemService(android.os.PowerManager.class);
