@@ -107,6 +107,7 @@ public class NotificationBridge extends NotificationListenerService {
             return false;
         } catch (Throwable th) {
         }
+        return false;
     }
 
     static boolean connected() {
