@@ -37,6 +37,7 @@ PY
 
 build_one lock  "-Wl,-needed_library,$S/libdispatch.dylib -Wl,-needed_library,$S/Foundation"
 build_one phone ""
+cp prebuilt/libidroid_phone.dylib "$OUT/libidroid_phone.dylib"   # + FFCALL01/FFNTF001 haptic tags (Linux cross-build)
 build_one photo ""
 build_one locspoof "-Wl,-undefined,dynamic_lookup"
 cp prebuilt/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 1.1.0 prebuilt (arm64e, ad-hoc signed)

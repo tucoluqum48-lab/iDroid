@@ -221,6 +221,8 @@ final class HapticLink implements Closeable {
                 if (n <= 0) return;
                 // FruitFrame's libidroid_haptic tags its records with an 8-byte magic before
                 // the 16-bit mono PCM ("FFHAPTIC" for system feedback, "FFKBD001" for a key).
+                if (n >= 8 && tag8(record, "FFNTF001")) { sink.buzz(true); continue; }
+                if (n >= 8 && tag8(record, "FFCALL01")) { sink.buzz(false); continue; }
                 boolean keyPressed = n >= 8 && tag8(record, "FFKBD001");
                 if (n >= 8 && (tag8(record, "FFHAPTIC") || keyPressed)) {
                     System.arraycopy(record, 8, record, 0, n - 8);
@@ -291,6 +293,34 @@ final class HapticLink implements Closeable {
                     if (!closed && target != null) action.run();
                 }
             }, lastDeadline);
+        }
+
+        private long lastBuzzAt;
+
+        /** iOS's notification and ring vibrations the phone dylib tags (FFNTF001 / FFCALL01):
+         *  a two-pulse buzz for a notification and four pulses for a ringing call, with the
+         *  bounds FruitFrame uses to keep a storm of records from buzzing again and again. */
+        synchronized void buzz(boolean notification) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastBuzzAt < (notification ? 650 : 900)) return;
+            lastBuzzAt = now;
+            if (notification) {
+                pulse(0.82f, 190f, 0);
+                pulse(0.58f, 170f, 150);
+            } else {
+                pulse(0.88f, 190f, 0);
+                pulse(0.56f, 170f, 220);
+                pulse(0.88f, 190f, 480);
+                pulse(0.56f, 170f, 700);
+            }
+        }
+
+        private void pulse(float strength, float hz, long delayMs) {
+            handler.postDelayed(() -> {
+                synchronized (this) {
+                    if (!closed && target != null) target.tap(strength, hz);
+                }
+            }, delayMs);
         }
 
         @Override
