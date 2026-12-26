@@ -354,11 +354,7 @@ final class Kernel {
         }
         try {
             LogShare.beforeBoot(home);
-            ProcessBuilder builder = new ProcessBuilder(cmd);
-            String hole = device == Device.PHONE && (display != null || !PhoneDisplay.panel(extra))
-                    ? Device.cameraHole(c, display) : null;
-            if (hole != null) builder.environment().put("IDROID_CAMERA_HOLE", hole);
-            process = builder
+            process = new ProcessBuilder(cmd)
                     .directory(home)
                     .redirectErrorStream(true)
                     .redirectOutput(new File(home, "ikernel.log"))
