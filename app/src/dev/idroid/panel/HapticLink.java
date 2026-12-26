@@ -21,7 +21,6 @@ import android.util.Log;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileDescriptor;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.function.IntSupplier;
 
@@ -78,7 +77,6 @@ final class HapticLink implements Closeable {
 
     private HapticLink(Context c, File home, IntSupplier audioLatencyMs) throws IOException {
         app = c.getApplicationContext();
-        debugFile = new File(new File(home, "root/private/var/idroid"), "haptic-java.log");
         File path = new File(home, "haptic.sock");  // beside the root: where ikernel looks
         path.delete();  // only here: as this link closes, the next one's may be there
         bound = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
@@ -116,10 +114,7 @@ final class HapticLink implements Closeable {
                 if (accepted == null) continue;
                 boolean ours = false;
                 try {
-                    android.net.Credentials cred = accepted.getPeerCredentials();
-                    dbg("accept uid=" + cred.getUid() + " pid=" + cred.getPid() + " comm=" + readComm(cred.getPid())
-                            + " my=" + android.os.Process.myUid());
-                    ours = cred.getUid() == android.os.Process.myUid();
+                    ours = accepted.getPeerCredentials().getUid() == android.os.Process.myUid();
                 } catch (Exception ignored) { }
                 if (!ours) {
                     try { accepted.close(); } catch (IOException ignored) { }
@@ -155,42 +150,6 @@ final class HapticLink implements Closeable {
      *  guard opens are read and discarded as they come (never queued for playback), and
      *  detection starts fresh from the first record after the guard; a 30 s deadline stops
      *  a boot that never reaches the guard from pinning this thread on the connection. */
-    private static volatile File debugFile;
-
-    private static void dbgStatic(String s) {
-        try {
-            File f = debugFile;
-            if (f == null) return;
-            f.getParentFile().mkdirs();
-            try (FileOutputStream out = new FileOutputStream(f, true)) {
-                out.write((s + "\n").getBytes());
-            }
-        } catch (Exception ignored) { }
-    }
-
-    private void dbg(String s) { dbgStatic(s); }
-
-    private static String readComm(int pid) {
-        try (java.io.FileInputStream in = new java.io.FileInputStream("/proc/" + pid + "/comm")) {
-            byte[] b = new byte[64];
-            int n = in.read(b);
-            if (n <= 0) return "?";
-            int e = 0;
-            while (e < n && b[e] != '\n' && b[e] != 0) e++;
-            return new String(b, 0, e);
-        } catch (Exception e) {
-            return "?";
-        }
-    }
-
-    private static String headName(byte[] b, int n) {
-        if (n >= 8) {
-            if (tag8(b, "FFHAPTIC")) return "FFHAPTIC";
-            if (tag8(b, "FFKBD001")) return "FFKBD001";
-        }
-        return "pcm";
-    }
-
     private static boolean tag8(byte[] b, String tag) {
         for (int i = 0; i < 8; i++) if (b[i] != (byte) tag.charAt(i)) return false;
         return true;
@@ -259,8 +218,7 @@ final class HapticLink implements Closeable {
                     continue;
                 }
                 int n = Os.read(fd, record, 0, record.length);
-                if (n <= 0) { dbg("read end n=" + n); return; }
-                dbg("read n=" + n + " head=" + headName(record, n));
+                if (n <= 0) return;
                 // FruitFrame's libidroid_haptic tags its records with an 8-byte magic before
                 // the 16-bit mono PCM ("FFHAPTIC" for system feedback, "FFKBD001" for a key).
                 boolean keyPressed = n >= 8 && tag8(record, "FFKBD001");
@@ -309,7 +267,6 @@ final class HapticLink implements Closeable {
                     Log.w(TAG, "cannot initialize haptics", e);
                     return;
                 }
-                dbgStatic("haptics ready " + (ready != null ? ready.getClass().getSimpleName() : "null"));
                 synchronized (this) {
                     if (!closed) target = ready;
                 }
@@ -338,7 +295,6 @@ final class HapticLink implements Closeable {
 
         @Override
         public void tap(float strength, float hz) {
-            dbgStatic("detector tap strength=" + strength + " hz=" + hz);
             dispatch(() -> target.tap(strength, hz), false);
         }
 
