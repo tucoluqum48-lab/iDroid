@@ -48,6 +48,5 @@ cat >> "$OUT/idroid-inject.conf" <<'EOF'
 
 *=/usr/libexec/libidroid_haptic.dylib
 SpringBoard=/usr/libexec/libidroid_haptic.dylib
-audiomxd=/usr/libexec/libidroid_store.dylib
 EOF
 echo "ULTRA_GUEST_DYLIBS_OK"

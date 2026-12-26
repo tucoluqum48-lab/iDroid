@@ -1100,14 +1100,10 @@ void add_haptics() {
   int parent = -1;
   uint64_t top = 0;
   for (size_t i = 0; i < g_nodes.size(); ++i) {
-    if (g_nodes[i].cls == "AHSFirmwareReadyNotifier") {
-      logf("ikernel: add_haptics: AHSFirmwareReadyNotifier already present");
-      return;
-    }
+    if (g_nodes[i].cls == "AHSFirmwareReadyNotifier") return;
     if (parent < 0 && g_nodes[i].name == "haptics-support-interface") parent = static_cast<int>(i);
     if (g_nodes[i].id > top) top = g_nodes[i].id;
   }
-  logf("ikernel: add_haptics: parent=%d nodes=%zu", parent, g_nodes.size());
   if (parent < 0) return;
   Value cls;
   cls.t = Value::kString;
