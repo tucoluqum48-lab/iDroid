@@ -18,6 +18,7 @@ import android.util.Log;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.function.IntSupplier;
 
@@ -108,6 +109,9 @@ final class HapticLink implements Closeable {
             while (!closed) {
                 LocalSocket accepted = listener.accept();
                 try (LocalSocket peer = accepted) {
+                    try {
+                        dbg("accept uid=" + peer.getPeerCredentials().getUid() + " my=" + android.os.Process.myUid());
+                    } catch (Exception ignored) { }
                     synchronized (this) {
                         if (closed) break;
                         current = peer;
@@ -136,6 +140,24 @@ final class HapticLink implements Closeable {
      *  guard opens are read and discarded as they come (never queued for playback), and
      *  detection starts fresh from the first record after the guard; a 30 s deadline stops
      *  a boot that never reaches the guard from pinning this thread on the connection. */
+    private void dbg(String s) {
+        try {
+            File dir = new File(Kernel.home(app), "root/private/var/idroid");
+            dir.mkdirs();
+            try (FileOutputStream out = new FileOutputStream(new File(dir, "haptic-java.log"), true)) {
+                out.write((s + "\n").getBytes());
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private static String headName(byte[] b, int n) {
+        if (n >= 8) {
+            if (tag8(b, "FFHAPTIC")) return "FFHAPTIC";
+            if (tag8(b, "FFKBD001")) return "FFKBD001";
+        }
+        return "pcm";
+    }
+
     private static boolean tag8(byte[] b, String tag) {
         for (int i = 0; i < 8; i++) if (b[i] != (byte) tag.charAt(i)) return false;
         return true;
@@ -162,7 +184,8 @@ final class HapticLink implements Closeable {
                     continue;
                 }
                 int n = Os.read(fd, record, 0, record.length);
-                if (n <= 0) return;
+                if (n <= 0) { dbg("read end n=" + n); return; }
+                dbg("read n=" + n + " head=" + headName(record, n));
                 // FruitFrame's libidroid_haptic tags its records with an 8-byte magic before
                 // the 16-bit mono PCM ("FFHAPTIC" for system feedback, "FFKBD001" for a key).
                 if (n >= 8 && (tag8(record, "FFHAPTIC") || tag8(record, "FFKBD001"))) {
