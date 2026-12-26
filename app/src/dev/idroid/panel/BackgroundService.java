@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Log;
 
 /**
@@ -54,6 +55,7 @@ public final class BackgroundService extends Service {
     private AudioLink audio;
     private MediaSession session;  // from the first sound the held link plays
     private boolean playing;  // what the controls show
+    private PowerManager.WakeLock wake;  // keeps the CPU asleep-free while iOS runs in the background
 
     static void start(Context c) {
         try {
@@ -199,6 +201,16 @@ public final class BackgroundService extends Service {
             return START_NOT_STICKY;
         }
         running = this;
+        if (wake == null) {
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (pm != null) {
+                wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "iDroid:background");
+                wake.setReferenceCounted(false);
+            }
+        }
+        if (wake != null && !wake.isHeld()) {
+            try { wake.acquire(); } catch (Throwable ignored) { }
+        }
         show();
         // Not restarted by the system: a new process has no system running until a boot.
         return START_NOT_STICKY;
@@ -276,6 +288,10 @@ public final class BackgroundService extends Service {
         main.removeCallbacksAndMessages(null);
         if (link != null) link.stop();
         if (session != null) session.release();
+        if (wake != null) {
+            try { if (wake.isHeld()) wake.release(); } catch (Throwable ignored) { }
+            wake = null;
+        }
         super.onDestroy();
     }
 
