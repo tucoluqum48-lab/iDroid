@@ -40,6 +40,7 @@ build_one phone ""
 build_one photo ""
 build_one locspoof "-Wl,-undefined,dynamic_lookup"
 cp prebuilt/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 1.1.0 prebuilt (arm64e, ad-hoc signed)
+cp prebuilt/libidroid_store.dylib "$OUT/libidroid_store.dylib"     # fork store + AMS biometrics diagnostic dump (Linux cross-build)
 cp guest/store/idroid-inject.conf "$OUT/idroid-inject.conf"
 # Keyboard / system haptic feedback library in apps, keyboard extensions (the * rule) and SpringBoard.
 # Appended here rather than in the tracked conf: guest/ is part of the iOS-build cache key.
