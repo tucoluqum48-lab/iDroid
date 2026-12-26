@@ -44,7 +44,7 @@ final class PosterCache {
     }
 
     private static File extensions(File root) throws IOException {
-        return new File(RealPath.canonical(root), "private/var/mobile/Library/Application Support/"
+        return new File(root.getCanonicalFile(), "private/var/mobile/Library/Application Support/"
                 + "PRBPosterExtensionDataStore/61/Extensions");
     }
 
@@ -56,8 +56,6 @@ final class PosterCache {
                 for (File version : children(new File(item, "versions"))) {
                     File scratch = new File(version, "scratch");
                     File cache = new File(scratch, "SnapshotCache.cachedb");
-                    if (!Files.isDirectory(scratch.toPath(), LinkOption.NOFOLLOW_LINKS)
-                            || !Files.isDirectory(cache.toPath(), LinkOption.NOFOLLOW_LINKS)) continue;
                     Path saved = new File(scratch, as).toPath();
                     if (!again && Files.exists(saved, LinkOption.NOFOLLOW_LINKS) || !has(cache, check)) continue;
                     for (int n = 2; Files.exists(saved, LinkOption.NOFOLLOW_LINKS); n++)
@@ -69,10 +67,7 @@ final class PosterCache {
     }
 
     private static File[] children(File dir) throws IOException {
-        Path p = dir.toPath();
-        if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) return new File[0];
-        if (!p.toAbsolutePath().normalize().toString().equals(RealPath.canonical(dir))) return new File[0];
-        File[] files = dir.listFiles();
+        File[] files = dir.equals(dir.getCanonicalFile()) ? dir.listFiles() : null;
         return files != null ? files : new File[0];
     }
 
@@ -80,9 +75,7 @@ final class PosterCache {
         // The resource name stays Composite.atx even when the encoder wrote PNG.
         for (File bundle : children(new File(cache, "PosterSnapshotCache.bundle/SnapshotBundles"))) {
             File image = new File(bundle, "Snapshot.pks/Resources/Composite.atx");
-            Path p = image.toPath();
-            if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)
-                    || !p.toAbsolutePath().normalize().toString().equals(RealPath.canonical(image))) continue;
+            if (!image.equals(image.getCanonicalFile()) || !image.isFile()) continue;
             if (check.of(image)) return true;
         }
         return false;
