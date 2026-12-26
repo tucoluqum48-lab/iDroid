@@ -472,6 +472,11 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 	services = append(services,
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),
 		service("IOUserServer", "IOUserServer", base, nil, id),
+		// The kernel's add_haptics (iokit.cpp) makes an AHSFirmwareReadyNotifier under this
+		// node; iOS starts its haptic server (com.apple.audio.hapticd) at the first match.
+		// The kept device tree has no such node, so the audio driver's Actuator device is
+		// never driven. Synthesize it.
+		service("haptics-support-interface", "IOService", base, nil, id),
 	)
 	// Storage: the NVMe-backed APFS container and its volumes, as the boot sees them.
 	media := []string{"IOMedia", "IOStorage", "IOService", "IORegistryEntry", "OSObject"}
