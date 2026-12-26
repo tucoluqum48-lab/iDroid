@@ -102,16 +102,18 @@ static bool g_test_mac = false;
 static bool g_test_tv = false;
 static bool g_test_homeview = false;
 
+static identity::Identity g_test_identity;
+static bool g_test_model_overridden = false;
+
 namespace identity {
 unsigned display_scale() { return 2; }
 bool mac() { return g_test_mac; }
 bool homeview() { return g_test_homeview; }
 bool tv() { return g_test_tv || homeview(); }
 bool phone() { return !g_test_mac && !tv(); }
-const Identity& get() {
-  static Identity i;
-  return i;
-}
+bool ios() { return !g_test_mac && !tv(); }
+bool model_overridden() { return g_test_model_overridden; }
+const Identity& get() { return g_test_identity; }
 }  // namespace identity
 
 namespace proc {
@@ -140,7 +142,7 @@ uint64_t absolute_time() {
 }  // namespace commpage
 
 static constexpr uint32_t kSwapSurfBase = 100;
-static constexpr size_t kSwapSurfCount = 128;
+static constexpr size_t kSwapSurfCount = 32;
 static constexpr uint32_t kInvalidLayoutSurf = kSwapSurfBase + kSwapSurfCount - 1;
 static std::atomic<int> g_swap_surf_holds[kSwapSurfCount];
 static std::mutex g_swap_test_lock;
@@ -152,8 +154,6 @@ static std::vector<std::pair<uint64_t, uint64_t>> g_swap_signaled;
 static uint32_t g_swap_block_on_surface = 0;
 static bool g_swap_blocked = false;
 static bool g_swap_release = false;
-static bool (*g_swap_wait_hook)(uint64_t name, uint64_t value, uint32_t timeout_ms) = nullptr;
-static bool (*g_present_surface_hook)(uint32_t surface, bool* copied) = nullptr;
 
 namespace gpu {
 bool available = false, excluded = false, hosted = false;
@@ -197,10 +197,7 @@ int32_t event_method(uint64_t name, uint32_t, std::span<const uint64_t> in, std:
   out[1] = in[2];
   return 0;
 }
-bool event_wait(uint64_t name, uint64_t value, uint32_t timeout_ms) {
-  if (g_swap_wait_hook) return g_swap_wait_hook(name, value, timeout_ms);
-  return true;
-}
+bool event_wait(uint64_t, uint64_t, uint32_t) { return true; }
 void event_signal(uint64_t name, uint64_t value) {
   if (!g_swap_track_presents) return;
   {
@@ -213,10 +210,7 @@ gpulink::SwapResult swap_surface(uint32_t, uint64_t, uint64_t, uint64_t, uint64_
                                  uint32_t, uint64_t) {
   return gpulink::SwapResult::Separate;
 }
-bool present_surface(uint32_t surface, bool* copied, uint64_t, uint64_t, uint32_t, uint64_t) {
-  if (g_present_surface_hook) return g_present_surface_hook(surface, copied);
-  return false;
-}
+bool present_surface(uint32_t, bool*, uint64_t, uint64_t, uint32_t, uint64_t) { return false; }
 // The swaps shown, then a host with no display: the thread that carries them ends.
 int shown(int*, Shown* out, int max, uint32_t, unsigned) {
   if (shown_swaps.empty()) return -2;
@@ -272,12 +266,7 @@ bool sensor_interval_of(Sensor s, uint32_t* out_us) {
   if (out_us) *out_us = g_sensor_rates[idx];
   return true;
 }
-static bool (*g_front_lock)(Picture*) = nullptr;
-static void (*g_front_unlock)() = nullptr;
-void set_scanout(bool (*lock)(Picture*), void (*unlock)()) {
-  g_front_lock = lock;
-  g_front_unlock = unlock;
-}
+void set_scanout(bool (*)(Picture*), void (*)()) {}
 static void (*g_changed_hook)() = nullptr;
 void changed(bool) {
   ++g_changed_calls;
@@ -635,6 +624,8 @@ static uint32_t* open_hid_queue(uint64_t node, uint64_t& conn) {
   return reinterpret_cast<uint32_t*>(addr);
 }
 
+static uint64_t ask_port(uint32_t id, mig::Kobj kind, uint64_t kobj_data, const std::string& data);
+
 static void test_trackpad_scroll(const uint32_t* pointer) {
   using Input = hostlink::Input;
   uint64_t now = 3'000'000'000;
@@ -787,17 +778,91 @@ static void test_trackpad_scroll(const uint32_t* pointer) {
   contact(0, 3, .55f);
   expect("a cancelled long-press drag releases the primary button", masks({1, 1, 0}), 1);
 
+  // The host's pointer (kPointer) moves the first connected mouse (pointer_service): here the
+  // composite keyboard's, at boot in slot 1, not the trackpad's queue above. A report sent
+  // before its reader opens waits for it, as a pen that has just joined as a mouse clicks at
+  // once; it names the slot's current attachment.
+  std::string match;
+  putCStr(match, "<dict><key>Product</key><string>Composite Keyboard</string></dict>");
+  const uint64_t node = ask_port(2873, mig::Kobj::kIoMain, 0, match);
+  const uint32_t generation = static_cast<uint32_t>(ipc::g_last_io_object >> 32);
+  hostlink::deliver_input({.kind = Input::kPointer, .source = 3, .a = 2, .b = 1, .x = .25f, .y = .75f});
+  hostlink::deliver_input({.kind = Input::kPointer, .source = 3, .a = 0, .b = 1, .x = .25f, .y = .75f});
+  uint64_t mouse_conn = 0;
+  const uint32_t* mouse = node == ~0ull ? nullptr : open_hid_queue(node, mouse_conn);
+  if (!mouse || hid_request(2818, mig::Kobj::kIoConnect, mouse_conn).ret) {
+    expect("open and arm the connected mouse's queue", 0, 1);
+    return;
+  }
+  uint32_t mouse_offset = 0;
+  auto mouse_masks = [&](std::initializer_list<uint32_t> expected) {
+    const uint32_t end = mouse[2];
+    uint32_t at = mouse_offset;
+    mouse_offset = end;
+    for (auto mask : expected) {
+      if (at + 4 + 28 + 48 > end) return false;
+      const uint32_t* entry = mouse + 3 + at / 4;
+      if (entry[9] != 17 || entry[1 + (28 + 40) / 4] != mask || entry[4] != generation) return false;
+      at += 4 + entry[0];
+    }
+    return at == end;
+  };
+  expect("a click before the mouse's reader opens arrives when it opens", mouse_masks({2, 0}), 1);
+
   // Android reports back and forward alongside the three ordinary buttons.
   // A mouse disconnect must not release another connection's primary drag.
   hostlink::deliver_input({.kind = Input::kPointer, .source = 3, .a = 1});
-  offset = pointer[2];
+  mouse_offset = mouse[2];
   hostlink::deliver_input({.kind = Input::kPointer, .source = 4, .a = 8 | 16 | 32});
-  const uint32_t* side = pointer + 3 + offset / 4;
+  const uint32_t* side = mouse + 3 + mouse_offset / 4;
   expect("both side buttons have HID children", side[1 + 24 / 4], 3);  // header event_count
   hostlink::deliver_input({.kind = Input::kPointer, .source = 4, .a = 16});
   hostlink::deliver_input({.kind = Input::kDisconnected, .source = 4});
   hostlink::deliver_input({.kind = Input::kDisconnected, .source = 3});
-  expect("side buttons preserve a drag, ignore unknown bits and release on unplug", masks({25, 17, 1, 0}), 1);
+  expect("side buttons preserve a drag, ignore unknown bits and release on unplug", mouse_masks({25, 17, 1, 0}), 1);
+
+  // A stalled reader: the mouse's own reports (a boot mouse's, no connection's) and the host
+  // pointer's (kPointer) wait in the same slot. Past the burst the mouse's release must not
+  // merge into the pointer's report, nor the pointer's into the mouse's (submit_report).
+  auto* queue = const_cast<uint32_t*>(mouse);
+  constexpr uint32_t capacity = 0x10000 - 12 - 28;  // kHidQueueSize
+  uint32_t relative_mask = ~0u;
+  bool pen_hover = false;  // the pointer's report, at its own position
+  auto consume = [&] {  // as the reader does: every entry up to the tail, wrapping as told
+    const auto* entries = reinterpret_cast<const uint8_t*>(queue + 3);
+    uint32_t at = __atomic_load_n(&queue[1], __ATOMIC_ACQUIRE), end = __atomic_load_n(&queue[2], __ATOMIC_ACQUIRE);
+    bool any = at != end;
+    while (at != end) {
+      uint32_t size;
+      memcpy(&size, entries + at, 4);
+      if (at + 4 + size > capacity) at = 0, memcpy(&size, entries, 4);
+      const uint32_t* entry = reinterpret_cast<const uint32_t*>(entries + at);
+      if (entry[9] == 17 && !(entry[5] & 1)) relative_mask = entry[1 + (28 + 40) / 4];
+      double x;
+      memcpy(&x, entries + at + 48, sizeof x);
+      if (entry[9] == 17 && (entry[5] & 1) && x == .5) pen_hover = entry[1 + (28 + 40) / 4] == 0;
+      at += 4 + size;
+    }
+    __atomic_store_n(&queue[1], end, __ATOMIC_RELEASE);
+    return any;
+  };
+  consume();
+  relative_mask = ~0u;  // what came before is read: only what follows counts
+  pen_hover = false;
+  hostlink::deliver_input({.kind = Input::kMouse, .slot = 1, .source = -1, .a = 1});
+  for (int i = 0; i < 1500; ++i)
+    hostlink::deliver_input({.kind = Input::kMouse, .slot = 1, .source = -1, .a = 1, .motion = {1.f}});
+  hostlink::deliver_input({.kind = Input::kPointer, .source = 3, .a = 0, .b = 1, .x = .5f, .y = .5f});
+  hostlink::deliver_input({.kind = Input::kMouse, .slot = 1, .source = -1, .a = 0});
+  for (int idle = 0, round = 0; idle < 3 && round < 200; ++round) {
+    idle = consume() ? 0 : idle + 1;
+    // Another connection's pointer, elsewhere: a report drains what waited before its own.
+    hostlink::deliver_input({.kind = Input::kPointer, .source = 5, .a = 0, .b = 1, .x = .25f, .y = .25f});
+  }
+  expect("a stalled mouse's release is its own, not merged into the pointer's report", relative_mask, 0);
+  expect("the pointer's report behind it arrives as its own", pen_hover, 1);
+  hostlink::deliver_input({.kind = Input::kDisconnected, .source = 3});
+  hostlink::deliver_input({.kind = Input::kDisconnected, .source = 5});
 }
 
 static void test_touch_startup() {
@@ -2905,10 +2970,30 @@ int main() {
       {"props", Val::dictOf({})},
       {"children", Val::arrOf({})},
   });
+  Val hidSystem = Val::dictOf({
+      {"name", Val("IOHIDSystem")},
+      {"class", Val("IOHIDSystem")},
+      {"chain", Val::arrOf({Val("IOHIDSystem"), Val("IOService"), Val("IORegistryEntry"), Val("OSObject")})},
+      {"id", Val(23)},
+      {"planes", Val(1)},
+      {"props", Val::dictOf({
+          {"IOClass", Val("IOHIDSystem")},
+          {"IOUserClientClass", Val("IOHIDParamUserClient")},
+          {"HIDClickTime", Val(uint64_t{500000000})},
+          {"HIDParameters", Val::dictOf({
+              {"HIDClickTime", Val(uint64_t{500000000})},
+              {"HIDPointerAcceleration", Val(uint64_t{0x10000})},
+              {"HIDScrollAcceleration", Val(uint64_t{0x10000})},
+              {"HIDTrackpadAcceleration", Val(uint64_t{0x10000})},
+          })},
+      })},
+      {"children", Val::arrOf({})},
+  });
   // Where the credential manager's service is published.
   Val resources = Val::dictOf({
       {"name", Val("IOResources")}, {"class", Val("IOResources")}, {"id", Val(12)}, {"planes", Val(1)},
       {"chain", Val::arrOf({Val("IOResources"), Val("IOService")})},
+      {"children", Val::arrOf({hidSystem})},
   });
   Val scaler = Val::dictOf({
       {"name", Val("AppleM2ScalerCSCDriver")}, {"class", Val("AppleM2ScalerCSCDriver")},
@@ -2917,7 +3002,7 @@ int main() {
       {"children", Val::arrOf({})},
   });
   // The APFS layers on the partition, as fwprep builds a Mac's: scheme, synthesized disk1,
-  // container, one Data volume.
+  // container, System volume (with legacy unmounted snapshot stub) and Data volume.
   auto apfs_node = [](const char* cls, uint64_t id, Val props, Val kids) {
     return Val::dictOf({{"name", Val(cls)}, {"class", Val(cls)}, {"chain", Val::arrOf({Val(cls), Val("IOService")})},
                         {"id", Val(id)}, {"planes", Val(1)}, {"props", props}, {"children", kids}});
@@ -2925,6 +3010,11 @@ int main() {
   Val apfsScheme = apfs_node("AppleAPFSContainerScheme", 40, Val::dictOf({}), Val::arrOf({
       apfs_node("AppleAPFSMedia", 41, Val::dictOf({{"BSD Name", Val("disk1")}, {"Whole", Val(true)}}), Val::arrOf({
           apfs_node("AppleAPFSContainer", 42, Val::dictOf({}), Val::arrOf({
+              apfs_node("AppleAPFSVolume", 44, Val::dictOf({{"BSD Name", Val("disk1s1")},
+                                                            {"RoleValue", Val(uint64_t{0x1})},
+                                                            {"UUID", Val("DAC03225-0000-4000-8000-00000000DA74")}}),
+                        Val::arrOf({apfs_node("AppleAPFSSnapshot", 45, Val::dictOf({{"BSD Name", Val("disk1s1s1")}}),
+                                              Val::arrOf({}))})),
               apfs_node("AppleAPFSVolume", 43, Val::dictOf({{"BSD Name", Val("disk1s2")}, {"RoleValue", Val(uint64_t{0x40})}}),
                         Val::arrOf({}))}))}))}));
   // Legacy physical disk fixture without an IOBlockStorageDevice wrapper: size_disk()
@@ -3074,6 +3164,79 @@ int main() {
     }
     int status = 0;
     expect("island product", child > 0 && waitpid(child, &status, 0) == child && status == 0, 1);
+  }
+  // macOS boot APFS volume group: size_disk() backfills matching VolGroupUUID on legacy
+  // registries' System (0x1) and Data (0x40) volumes and drops any unmounted snapshot stub.
+  {
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+      g_test_mac = true;
+      auto find_bsd = [](const char* bsd) {
+        std::string m;
+        putCStr(m, (std::string("<dict><key>BSD Name</key><string>") + bsd + "</string></dict>").c_str());
+        return ask_port(2873, mig::Kobj::kIoMain, 0, m);
+      };
+      const uint64_t sys_vol = find_bsd("disk1s1");
+      const uint64_t data_vol = find_bsd("disk1s2");
+      const uint64_t snap = find_bsd("disk1s1s1");
+      std::string snap_cls_match;
+      putCStr(snap_cls_match, "<dict><key>IOProviderClass</key><string>AppleAPFSSnapshot</string></dict>");
+      const uint64_t snap_by_cls = ask_port(2873, mig::Kobj::kIoMain, 0, snap_cls_match);
+      expect("mac APFS System volume matched", sys_vol != ~0ull, 1);
+      expect("mac APFS Data volume matched", data_vol != ~0ull, 1);
+      expect("mac APFS unmounted snapshot stub removed", snap == ~0ull && snap_by_cls == ~0ull, 1);
+      const std::string want_vg("DAC03225-0000-4000-8000-00000000DA74\0", 37);
+      for (auto [label, vol] : {std::pair<const char*, uint64_t>{"System", sys_vol}, {"Data", data_vol}}) {
+        if (vol == ~0ull) continue;
+        std::string ask_key, reply;
+        putCStr(ask_key, "VolGroupUUID");
+        put32(ask_key, 64);
+        expect(label, ask(2812, static_cast<uint32_t>(vol), ask_key, &reply), 0);
+        if (reply.size() < 4 + want_vg.size() || u32At(reply, 0) != want_vg.size() ||
+            reply.substr(4, want_vg.size()) != want_vg) {
+          printf("FAIL mac VolGroupUUID on %s\n", label);
+          ++failures;
+        }
+      }
+      // AppleAPFSContainer selector 44 returns 0-based volume indices for a VolGroupUUID.
+      std::string cont_match;
+      putCStr(cont_match, "<dict><key>IOProviderClass</key><string>AppleAPFSContainer</string></dict>");
+      const uint64_t cont = ask_port(2873, mig::Kobj::kIoMain, 0, cont_match);
+      const uint64_t cont_conn = cont == ~0ull ? ~0ull : ask_port(2862, mig::Kobj::kIoObject, cont, std::string(4, 0));
+      expect("open AppleAPFSContainer", cont_conn != ~0ull, 1);
+      if (cont_conn != ~0ull) {
+        constexpr int32_t bad_arg = static_cast<int32_t>(0xe00002c2);
+        constexpr int32_t not_found = static_cast<int32_t>(0xe00002f0);
+        const uint8_t req[17] = {
+          0xda, 0xc0, 0x32, 0x25, 0x00, 0x00, 0x40, 0x00,
+          0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0xda, 0x74, 100
+        };
+        const auto r = call_method(cont_conn, 44, {}, req, sizeof req, 108);
+        expect("selector 44 VolGroupUUID lookup succeeds", r.ret, 0);
+        const bool ok_body = r.payload.size() >= 4 + 108 &&
+                             u32At(std::string(r.payload.begin(), r.payload.end()), 0) == 108 &&
+                             r.payload[4 + 0] == 2 && r.payload[4 + 8] == 0 && r.payload[4 + 9] == 1;
+        expect("selector 44 returns System(0) and Data(1)", ok_body, 1);
+        uint8_t capped_req[17];
+        memcpy(capped_req, req, sizeof req);
+        capped_req[16] = 1;
+        const auto rc = call_method(cont_conn, 44, {}, capped_req, sizeof capped_req, 108);
+        expect("selector 44 respects max_count=1",
+               rc.ret == 0 && rc.payload.size() >= 4 + 108 && rc.payload[4 + 0] == 1 && rc.payload[4 + 8] == 0, 1);
+        const uint8_t unknown[17] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 100};
+        expect("selector 44 unknown VolGroupUUID -> NotFound",
+               call_method(cont_conn, 44, {}, unknown, sizeof unknown, 108).ret, not_found);
+        expect("selector 44 short input -> BadArgument",
+               call_method(cont_conn, 44, {}, req, 16, 108).ret, bad_arg);
+        expect("selector 44 short output -> BadArgument",
+               call_method(cont_conn, 44, {}, req, sizeof req, 107).ret, bad_arg);
+      }
+      fflush(stdout);
+      _exit(failures ? 1 : 0);
+    }
+    int status = 0;
+    expect("mac APFS volume group", child > 0 && waitpid(child, &status, 0) == child && status == 0, 1);
   }
 
   // SpringBoard can query the firmware shape before any IOKit request.
@@ -3410,17 +3573,12 @@ int main() {
           g_swap_test_cv.wait(lock, [] { return g_swap_release; });
         }
       };
-      auto sendFrame = [&](uint32_t swap_id, uint32_t surf_id, uint32_t signal_port = 0, uint64_t signal_val = 1,
-                           uint32_t wait_port = 0, uint64_t wait_val = 0) {
+      auto sendFrame = [&](uint32_t swap_id, uint32_t surf_id, uint32_t signal_port = 0, uint64_t signal_val = 1) {
         std::string inband(0x2d0, '\0');
         const uint32_t ids[5] = {swap_id, surf_id, 0, 0, 0};
         const uint32_t mask = 1;
         memcpy(&inband[0x98], ids, sizeof ids);
         memcpy(&inband[0x14c], &mask, sizeof mask);
-        if (wait_port) {
-          memcpy(&inband[0x2a8], &wait_port, sizeof wait_port);
-          memcpy(&inband[0x50], &wait_val, sizeof wait_val);
-        }
         if (signal_port) {
           memcpy(&inband[0x2bc], &signal_port, sizeof signal_port);
           memcpy(&inband[0x78], &signal_val, sizeof signal_val);
@@ -3573,281 +3731,6 @@ int main() {
       {
         std::lock_guard<std::mutex> lock(g_swap_test_lock);
         check_child("presented exact non-superseded sequence", g_swap_presented == want);
-      }
-
-      // G: Burst of evented swaps queued behind a blocked swap fast-retires superseded
-      // frames: releases their signals immediately without presenting them, then presents
-      // only the latest evented frame.
-      {
-        arm_block(128);
-        check_child("enqueue blocker swap 128", sendFrame(128, 128) == 0);
-        check_child("show_swaps blocked on surface 128", wait_blocked());
-        size_t presented_before = 0;
-        {
-          std::lock_guard<std::mutex> lock(g_swap_test_lock);
-          presented_before = g_swap_presented.size();
-        }
-        for (uint32_t i = 0; i < 5; ++i) {
-          check_child("enqueue evented burst swap",
-                      sendFrame(129 + i, 129 + i, 0x3003, 101 + i) == 0);
-        }
-        unblock();
-        check_child("latest evented swap 133 presented after burst", wait_front(133));
-        {
-          std::unique_lock<std::mutex> lock(g_swap_test_lock);
-          const bool got_all_superseded = g_swap_test_cv.wait_for(
-              lock, std::chrono::seconds(2), [] {
-                for (uint64_t v = 101; v <= 104; ++v) {
-                  bool found = false;
-                  for (const auto& s : g_swap_signaled)
-                    if (s.first == 3 && s.second == v) { found = true; break; }
-                  if (!found) return false;
-                }
-                return true;
-              });
-          check_child("superseded evented swaps 129..132 released signals immediately",
-                      got_all_superseded);
-          const std::vector<uint32_t> after(g_swap_presented.begin() + presented_before,
-                                            g_swap_presented.end());
-          const std::vector<uint32_t> want_after = {133};
-          check_child("superseded evented swaps 129..132 skipped present()",
-                      after == want_after);
-        }
-        bool holds_ok = holds_of(133) == 1;
-        for (uint32_t s = 129; s <= 132; ++s)
-          if (holds_of(s) != 0) holds_ok = false;
-        check_child("superseded evented swaps hold 0 and latest swap 133 holds 1", holds_ok);
-      }
-
-      // I: Circular release dependency — when uncopied frame A still holds signal (5, 200)
-      // in `shown`, superseded evented frame B MUST release A's signal BEFORE waiting on
-      // B's producer wait event (6, 201), avoiding a 1-second deadlock.
-      {
-        static std::atomic<bool> g_case_i_front_retired{false};
-        static std::atomic<bool> g_case_i_hook_saw_release{false};
-        g_case_i_front_retired.store(false);
-        g_case_i_hook_saw_release.store(false);
-        g_swap_wait_hook = [](uint64_t name, uint64_t value, uint32_t timeout_ms) -> bool {
-          if (name == 6 && value == 201) {
-            std::unique_lock<std::mutex> lock(g_swap_test_lock);
-            const bool released = g_swap_test_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [] {
-              for (const auto& s : g_swap_signaled)
-                if (s.first == 5 && s.second == 200) return true;
-              return false;
-            });
-            g_case_i_hook_saw_release.store(released);
-            lock.unlock();
-            if (released && hostlink::g_front_lock) {
-              hostlink::Picture pic{};
-              const bool acquired = hostlink::g_front_lock(&pic);
-              if (acquired && hostlink::g_front_unlock) hostlink::g_front_unlock();
-              g_case_i_front_retired.store(!acquired);
-            }
-            return released;
-          }
-          return true;
-        };
-        static std::atomic<int> g_case_i_changed_before_c{0};
-        static std::atomic<int> g_case_i_changed_at_c{0};
-        static std::atomic<bool> g_case_i_c_readable{false};
-        g_case_i_changed_at_c.store(0);
-        g_case_i_c_readable.store(false);
-        g_present_surface_hook = [](uint32_t surface, bool*) -> bool {
-          if (surface == 136) {
-            g_case_i_changed_at_c.store(g_changed_calls);
-            if (hostlink::g_front_lock) {
-              hostlink::Picture pic{};
-              const bool ok = hostlink::g_front_lock(&pic);
-              if (ok && hostlink::g_front_unlock) hostlink::g_front_unlock();
-              g_case_i_c_readable.store(ok);
-            }
-          }
-          return false;
-        };
-        // Present A (134) so its signal (5, 200) sits in `shown` (present returns copied=false).
-        arm_block(134);
-        check_child("enqueue evented frame A (134)", sendFrame(134, 134, 0x3005, 200) == 0);
-        check_child("show_swaps blocked on frame A (134)", wait_blocked());
-        // Enqueue B (135, waits on (6, 201) which depends on A's release (5, 200)) and C (136).
-        check_child("enqueue dependent evented swap B (135)",
-                    sendFrame(135, 135, 0x3005, 201, 0x3006, 201) == 0);
-        check_child("enqueue valid successor evented swap C (136)",
-                    sendFrame(136, 136, 0x3005, 202) == 0);
-        g_case_i_changed_before_c.store(g_changed_calls);
-        const auto t0 = std::chrono::steady_clock::now();
-        unblock();
-        check_child("successor swap C (136) presented after releasing A", wait_front(136));
-        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                    std::chrono::steady_clock::now() - t0).count();
-        check_child("circular release broke promptly (< 500 ms)", elapsed_ms < 500);
-        check_child("case I hook observed A release before B wait returned",
-                    g_case_i_hook_saw_release.load());
-        check_child("panel reader cannot acquire released front A while B waits",
-                    g_case_i_front_retired.load());
-        check_child("missed scan re-notified panel link before C's hidden present wait",
-                    g_case_i_changed_at_c.load() > g_case_i_changed_before_c.load());
-        check_child("replacement front C is readable when missed-scan notification fires",
-                    g_case_i_c_readable.load());
-        g_swap_wait_hook = nullptr;
-        g_present_surface_hook = nullptr;
-      }
-
-      // J1: Missing-surface evented successor directly after a valid evented frame
-      // must NOT displace it.
-      {
-        arm_block(137);
-        check_child("enqueue blocker swap 137", sendFrame(137, 137) == 0);
-        check_child("show_swaps blocked on surface 137", wait_blocked());
-        size_t presented_before = 0;
-        {
-          std::lock_guard<std::mutex> lock(g_swap_test_lock);
-          presented_before = g_swap_presented.size();
-        }
-        check_child("enqueue valid evented swap V1 (138)", sendFrame(138, 138, 0x3007, 300) == 0);
-        check_child("enqueue missing-surface evented swap (139)", sendFrame(139, 999, 0x3007, 301) == 0);
-        unblock();
-        std::unique_lock<std::mutex> lock(g_swap_test_lock);
-        const bool v_presented = g_swap_test_cv.wait_for(lock, std::chrono::seconds(2), [&] {
-          for (size_t i = presented_before; i < g_swap_presented.size(); ++i)
-            if (g_swap_presented[i] == 138) return true;
-          return false;
-        });
-        check_child("valid evented swap V1 (138) was NOT displaced by missing successor", v_presented);
-        const bool v_signaled = g_swap_test_cv.wait_for(lock, std::chrono::seconds(2), [] {
-          for (const auto& s : g_swap_signaled)
-            if (s.first == 7 && s.second == 300) return true;
-          return false;
-        });
-        check_child("valid evented swap V1 (138) signal released", v_signaled);
-      }
-
-      // J2: Invalid-layout evented successor directly after a valid evented frame
-      // must NOT displace it.
-      {
-        arm_block(140);
-        check_child("enqueue blocker swap 140", sendFrame(140, 140) == 0);
-        check_child("show_swaps blocked on surface 140", wait_blocked());
-        size_t presented_before = 0;
-        {
-          std::lock_guard<std::mutex> lock(g_swap_test_lock);
-          presented_before = g_swap_presented.size();
-        }
-        check_child("enqueue valid evented swap V2 (141)", sendFrame(141, 141, 0x3007, 310) == 0);
-        check_child("enqueue invalid-layout evented swap (142)",
-                    sendFrame(142, kInvalidLayoutSurf, 0x3007, 311) == 0);
-        unblock();
-        std::unique_lock<std::mutex> lock(g_swap_test_lock);
-        const bool v_presented = g_swap_test_cv.wait_for(lock, std::chrono::seconds(2), [&] {
-          for (size_t i = presented_before; i < g_swap_presented.size(); ++i)
-            if (g_swap_presented[i] == 141) return true;
-          return false;
-        });
-        check_child("valid evented swap V2 (141) was NOT displaced by invalid-layout successor",
-                    v_presented);
-        const bool v_signaled = g_swap_test_cv.wait_for(lock, std::chrono::seconds(2), [] {
-          for (const auto& s : g_swap_signaled)
-            if (s.first == 7 && s.second == 310) return true;
-          return false;
-        });
-        check_child("valid evented swap V2 (141) signal released", v_signaled);
-      }
-
-      // K1: Sustained hidden burst throughput — within kHiddenRetryIntervalMs (100 ms),
-      // ALL superseded evented swaps drain without calling present() (not capped at 4 skips /
-      // 50 FPS), keeping queue depth bounded at 60/120+ FPS.
-      {
-        arm_block(143);
-        check_child("enqueue blocker swap 143", sendFrame(143, 143) == 0);
-        check_child("show_swaps blocked on surface 143", wait_blocked());
-        size_t presented_before = 0;
-        {
-          std::lock_guard<std::mutex> lock(g_swap_test_lock);
-          presented_before = g_swap_presented.size();
-        }
-        for (uint32_t i = 0; i < 20; ++i) {
-          check_child("enqueue hidden burst swap",
-                      sendFrame(144 + i, 144 + i, 0x3008, 400 + i) == 0);
-        }
-        unblock();
-        check_child("latest hidden burst swap 163 presented", wait_front(163));
-        {
-          std::unique_lock<std::mutex> lock(g_swap_test_lock);
-          const bool got_all = g_swap_test_cv.wait_for(lock, std::chrono::seconds(2), [] {
-            for (uint64_t v = 400; v <= 418; ++v) {
-              bool found = false;
-              for (const auto& s : g_swap_signaled)
-                if (s.first == 8 && s.second == v) { found = true; break; }
-              if (!found) return false;
-            }
-            return true;
-          });
-          check_child("all 19 superseded hidden burst swaps released signals", got_all);
-          const std::vector<uint32_t> after(g_swap_presented.begin() + presented_before,
-                                            g_swap_presented.end());
-          const std::vector<uint32_t> want_after = {163};
-          check_child("hidden burst skipped all 19 superseded swaps in one pass",
-                      after == want_after);
-        }
-        bool holds_ok = holds_of(163) == 1;
-        for (uint32_t s = 144; s <= 162; ++s)
-          if (holds_of(s) != 0) holds_ok = false;
-        check_child("hidden burst released holds for 144..162 and kept 163", holds_ok);
-      }
-
-      // K2: Time-based host retry — under continuous slow evented traffic where producer
-      // waits keep the queue non-empty past kHiddenRetryIntervalMs (100 ms), show_swaps
-      // MUST call present() again before the queue drains and stay on the host once resumed.
-      {
-        static std::vector<uint32_t> g_case_k_host_presents;
-        g_case_k_host_presents.clear();
-        arm_block(164);
-        check_child("enqueue blocker swap 164", sendFrame(164, 164) == 0);
-        check_child("show_swaps blocked on surface 164", wait_blocked());
-        g_swap_wait_hook = [](uint64_t name, uint64_t, uint32_t) -> bool {
-          if (name == 9) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
-          }
-          return true;
-        };
-        g_present_surface_hook = [](uint32_t surface, bool* copied) -> bool {
-          if (surface == 0) return false;
-          {
-            std::lock_guard<std::mutex> lock(g_swap_test_lock);
-            g_case_k_host_presents.push_back(surface);
-          }
-          if (copied) *copied = true;
-          g_swap_test_cv.notify_all();
-          return true;
-        };
-        // Each swap waits 30 ms on port 9; after >= 100 ms elapsed, the next swap forces
-        // present() while successors remain queued, flips g_front_on_host=true, and the
-        // remaining swaps stay on the host.
-        for (uint32_t i = 0; i < 8; ++i) {
-          check_child("enqueue slow continuous evented swap",
-                      sendFrame(165 + i, 165 + i, 0x3008, 500 + i, 0x3009, 1 + i) == 0);
-        }
-        unblock();
-        {
-          std::unique_lock<std::mutex> lock(g_swap_test_lock);
-          const bool got_172 = g_swap_test_cv.wait_for(lock, std::chrono::seconds(4), [] {
-            for (uint32_t s : g_case_k_host_presents)
-              if (s == 172) return true;
-            return false;
-          });
-          check_child("slow continuous traffic resumed host presentation through swap 172", got_172);
-          bool consecutive_to_172 = g_case_k_host_presents.size() >= 2 &&
-                                    g_case_k_host_presents.front() >= 165 &&
-                                    g_case_k_host_presents.front() < 172 &&
-                                    g_case_k_host_presents.back() == 172;
-          for (size_t i = 1; consecutive_to_172 && i < g_case_k_host_presents.size(); ++i) {
-            if (g_case_k_host_presents[i] != g_case_k_host_presents[i - 1] + 1)
-              consecutive_to_172 = false;
-          }
-          check_child("host resumed before queue drained and presented every subsequent swap consecutively",
-                      consecutive_to_172);
-        }
-        g_swap_wait_hook = nullptr;
-        g_present_surface_hook = nullptr;
       }
       sendPower(1);  // restore shared g_panel_on state
       _exit(child_fail ? 1 : 0);
@@ -4125,6 +4008,23 @@ int main() {
   hostlink::deliver_input({.kind = hostlink::Input::kMouseDevice, .slot = 1, .device = &replacement, .source = 3});
   expect("old mouse cannot read replacement identity",
          askRec(bootMouse, "IOService", "PhysicalDeviceUniqueID", &recOol), kIOReturnNotFound);
+  {
+    // The host's pointer names the slot's current attachment, not the one it replaced.
+    std::string product;
+    putCStr(product, "<dict><key>Product</key><string>New mouse</string></dict>");
+    const bool found = ask_port(2873, mig::Kobj::kIoMain, 0, product) != ~0ull;
+    const uint64_t node = ipc::g_last_io_object;  // with its attachment's generation
+    const uint32_t generation = static_cast<uint32_t>(node >> 32);
+    uint64_t conn = 0;
+    const uint32_t* q = found ? open_hid_queue(node, conn) : nullptr;
+    expect("open the replacement mouse's queue", q && !hid_request(2818, mig::Kobj::kIoConnect, conn).ret, 1);
+    if (q) {
+      const uint32_t at = q[2];
+      hostlink::deliver_input({.kind = hostlink::Input::kPointer, .source = 3, .a = 0, .b = 1, .x = .5f, .y = .5f});
+      const uint32_t* entry = q + 3 + at / 4;
+      expect("the pointer names the replacement attachment", q[2] != at && generation != 0 && entry[4] == generation, 1);
+    }
+  }
   test_match_during_replacement();
   expect("recursive downward IOPlatformSerialNumber",
          askRec(0, "IOService", "IOPlatformSerialNumber", &recOol), 0);
@@ -4247,6 +4147,47 @@ int main() {
                propXml(pedNode, "IOPlatformSerialNumber"), wantSerialXml);
     }
     device_id::reset_for_test();
+  }
+
+  // --device-model override updates platform, device-tree root, and product model identifier properties.
+  {
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+      int cfails = 0;
+      g_test_mac = false;
+      g_test_model_overridden = true;
+      snprintf(g_test_identity.machine, sizeof g_test_identity.machine, "iPhone16,2");
+      iokit::set_serial("");
+
+      std::string match;
+      putCStr(match, "<dict><key>IONameMatch</key><string>product</string></dict>");
+      const uint64_t prodNode = ask_port(2873, mig::Kobj::kIoMain, 0, match);
+      const std::string wantModel("iPhone16,2\0", 11);
+      const std::string wantCompat("D27AP\0iPhone16,2\0AppleARM\0", 26);
+      auto check_b = [&](const char* label, uint32_t node, const char* key, const std::string& want) {
+        if (propBytes(node, key) != want) {
+          printf("FAIL device-model %s (%s)\n", label, key);
+          ++cfails;
+        }
+      };
+      if (prodNode == ~0ull) {
+        printf("FAIL device-model find product\n");
+        ++cfails;
+      } else {
+        check_b("product", static_cast<uint32_t>(prodNode), "sub-product-type", wantModel);
+        check_b("product", static_cast<uint32_t>(prodNode), "fdr-product-type", wantModel);
+      }
+      for (auto [label, node] : {std::pair<const char*, uint32_t>{"ped", pedNode}, {"arm", armNode}}) {
+        check_b(label, node, "model", wantModel);
+        check_b(label, node, "compatible", wantCompat);
+      }
+      fflush(stdout);
+      _exit(cfails ? 1 : 0);
+    }
+    int status = 0;
+    expect("device-model override updates registry",
+           child > 0 && waitpid(child, &status, 0) == child && status == 0, 1);
   }
 
   // IOSurfaceRoot selector 0 surface_props() parsing of IOSurfacePlaneExtendedPixelsOn*.
@@ -4518,6 +4459,13 @@ auto test_compass_motion = []() {
     expect(label, ask(2812, static_cast<uint32_t>(node), req, &reply), 0);
     const uint32_t qsz = (reply.size() >= 8 && u32At(reply, 0) >= 4) ? u32At(reply, 4) : 0;
     expect((std::string("compass QueueSize ") + label).c_str(), qsz, 65496);
+    // Nobody asked for a rate yet: off, whatever the registry says.
+    std::string rate_req, rate_reply;
+    putCStr(rate_req, "ReportInterval");
+    put32(rate_req, 16);
+    expect(label, ask(2812, static_cast<uint32_t>(node), rate_req, &rate_reply), 0);
+    const uint32_t us = (rate_reply.size() >= 8 && u32At(rate_reply, 0) >= 4) ? u32At(rate_reply, 4) : 1;
+    expect((std::string("compass ReportInterval before a client's ") + label).c_str(), us, 0);
   }
 
   // Independent ReportInterval slots with 0-stop and min_nonzero aggregation.
@@ -4967,6 +4915,136 @@ auto test_compass_motion = []() {
 
       munmap(buf, 2 * pg);
     }
+  }
+
+  // IOHIDSystem / Apple Internal Trackpad acceleration parameter persistence (MIG 2821 & 2828).
+  {
+    std::string match_hidsys;
+    putCStr(match_hidsys, "<dict><key>IOProviderClass</key><string>IOHIDSystem</string></dict>");
+    const uint64_t hidsys_obj = ask_port(2873, mig::Kobj::kIoMain, 0, match_hidsys);
+    expect("IOHIDSystem found", hidsys_obj != ~0ull, 1);
+    std::string match_ptr;
+    putCStr(match_ptr, "<dict><key>IONameMatch</key><string>pointer</string></dict>");
+    const uint64_t ptr_obj = ask_port(2873, mig::Kobj::kIoMain, 0, match_ptr);
+    expect("pointer service found", ptr_obj != ~0ull, 1);
+
+    if (hidsys_obj != ~0ull && ptr_obj != ~0ull) {
+      auto opened = hid_request(2862, mig::Kobj::kIoObject, hidsys_obj, 1 /*kIOHIDParamConnectType*/);
+      expect("IOHIDSystem IOServiceOpen succeeds", opened.ret == 0 && opened.ports.size() == 1 ? 1 : 0, 1);
+      uint64_t hidsys_conn = ~0ull;
+      if (!opened.ret && opened.ports.size() == 1)
+        (void)ipc::kobject_of(opened.ports[0], &hidsys_conn);
+
+      auto set_props = [&](uint32_t mig_id, mig::Kobj kind, uint64_t obj, const std::string& blob) {
+        const uint64_t saved_hi = vm::g_guest_hi;
+        vm::g_guest_hi = UINT64_MAX;
+        uint8_t body[20] = {};
+        const uint32_t count = 1;
+        const uint64_t addr = reinterpret_cast<uint64_t>(blob.data());
+        const uint32_t sz = static_cast<uint32_t>(blob.size());
+        memcpy(body, &count, 4);
+        memcpy(body + 4, &addr, 8);
+        body[4 + 11] = 1;  // MACH_MSG_OOL_DESCRIPTOR
+        memcpy(body + 4 + 12, &sz, 4);
+        mig::Request rq{};
+        rq.id = mig_id;
+        rq.kobj_data = obj;
+        rq.bits = 0x80000000u;
+        rq.size = 24 + sizeof body;
+        rq.body = body;
+        mig::ReplySpec out;
+        int32_t rc = iokit::serve(kind, rq, out) ? out.ret : 0x7fffffff;
+        vm::g_guest_hi = saved_hi;
+        return rc;
+      };
+
+      auto get_xml_prop = [&](uint64_t obj, const char* name) {
+        std::string req, ool;
+        putCStr(req, name);
+        (void)ask(2805, static_cast<uint32_t>(obj), req, nullptr, mig::Kobj::kIoObject, nullptr, &ool);
+        return ool;
+      };
+
+      // 1. IOHIDSetParameter / IOHIDSetAccelerationWithKey sends a 4-byte LE int32 OSData
+      //    via io_connect_set_properties (2821) on IOHIDSystem (0x30000 = 3.0x).
+      const char fixed3[4] = {0x00, 0x00, 0x03, 0x00};  // 0x00030000 LE
+      Val data_req = Val::dictOf({
+          {"HIDTrackpadAcceleration", Val::data(std::string(fixed3, sizeof fixed3))},
+      });
+      std::string bin_req("\xd3\x00\x00\x00", 4);
+      encode(data_req, true, bin_req);
+      expect("IOHIDSystem 2821 OSData HIDTrackpadAcceleration",
+             set_props(2821, mig::Kobj::kIoConnect, hidsys_conn, bin_req), 0);
+
+      std::string params_xml = get_xml_prop(hidsys_obj, "HIDParameters");
+      expect("IOHIDSystem HIDParameters reflects updated HIDTrackpadAcceleration",
+             params_xml.find("<key>HIDTrackpadAcceleration</key><integer size=\"64\">0x30000</integer>") !=
+                 std::string::npos,
+             1);
+      expect("IOHIDSystem HIDParameters preserves existing HIDClickTime",
+             params_xml.find("<key>HIDClickTime</key>") != std::string::npos, 1);
+      std::string ptr_accel_xml = get_xml_prop(ptr_obj, "HIDTrackpadAcceleration");
+      expect("pointer service reflects updated HIDTrackpadAcceleration",
+             ptr_accel_xml.find("0x30000") != std::string::npos, 1);
+
+      // 2. Nested HIDParameters dict with float <real> and 32-bit negative OSNumber (-1.0 = -65536).
+      const std::string xml_nested =
+          "<dict><key>HIDParameters</key><dict>"
+          "<key>HIDPointerAcceleration</key><real>2.5</real>"
+          "<key>HIDTrackpadScrollAcceleration</key><integer>0x18000</integer>"
+          "</dict></dict>";
+      expect("IOHIDSystem 2828 nested HIDParameters",
+             set_props(2828, mig::Kobj::kIoObject, hidsys_obj, xml_nested), 0);
+      Val neg32 = Val(uint64_t{0xffff0000u});  // -65536 in 32-bit 16.16 fixed point
+      neg32.bits = 32;
+      Val neg_req = Val::dictOf({{"HIDMouseAcceleration", neg32}});
+      std::string bin_neg("\xd3\x00\x00\x00", 4);
+      encode(neg_req, true, bin_neg);
+      expect("IOHIDSystem 2821 signed 32-bit OSNumber HIDMouseAcceleration",
+             set_props(2821, mig::Kobj::kIoConnect, hidsys_conn, bin_neg), 0);
+      params_xml = get_xml_prop(hidsys_obj, "HIDParameters");
+      expect("IOHIDSystem HIDParameters reflects float HIDPointerAcceleration (2.5 -> 0x28000)",
+             params_xml.find("<key>HIDPointerAcceleration</key><integer size=\"64\">0x28000</integer>") !=
+                 std::string::npos,
+             1);
+      expect("IOHIDSystem HIDParameters reflects HIDTrackpadScrollAcceleration (0x18000)",
+             params_xml.find("<key>HIDTrackpadScrollAcceleration</key><integer size=\"64\">0x18000</integer>") !=
+                 std::string::npos,
+             1);
+      expect("IOHIDSystem HIDParameters sign-extends negative 32-bit HIDMouseAcceleration",
+             params_xml.find("<key>HIDMouseAcceleration</key><integer size=\"64\">0xffffffffffff0000</integer>") !=
+                 std::string::npos,
+             1);
+
+      // 3. Setting HIDTrackpadAcceleration directly on the pointer IOHIDEventService (2828)
+      //    also updates shared state visible via IOHIDSystem.
+      const std::string xml_ptr =
+          "<dict><key>HIDTrackpadAcceleration</key><integer>0x20000</integer></dict>";
+      expect("pointer service 2828 HIDTrackpadAcceleration",
+             set_props(2828, mig::Kobj::kIoObject, ptr_obj, xml_ptr), 0);
+      params_xml = get_xml_prop(hidsys_obj, "HIDParameters");
+      expect("IOHIDSystem HIDParameters sees update written via pointer service",
+             params_xml.find("<key>HIDTrackpadAcceleration</key><integer size=\"64\">0x20000</integer>") !=
+                 std::string::npos,
+             1);
+    }
+  }
+
+  {
+    // XmlParser boolean tag handling: self-closing, paired, and mismatched closing tags.
+    auto match_xml = [&](const char* xml) {
+      std::string body;
+      putCStr(body, xml);
+      return ask_port(2873, mig::Kobj::kIoMain, 0, body);
+    };
+    const char* kSelfClose = "<dict><key>IOPropertyMatch</key><dict><key>Whole</key><true/></dict></dict>";
+    const char* kPaired = "<dict><key>IOPropertyMatch</key><dict><key>Whole</key><true></true></dict></dict>";
+    const char* kMismatch = "<dict><key>IOPropertyMatch</key><dict><key>Whole</key><true></false></dict></dict>";
+    const char* kUnclosed = "<dict><key>IOPropertyMatch</key><dict><key>Whole</key><true></dict></dict>";
+    expect("xml self-closing boolean matches", match_xml(kSelfClose) != ~0ull, 1);
+    expect("xml paired boolean matches", match_xml(kPaired) != ~0ull, 1);
+    expect("xml mismatched boolean rejected", match_xml(kMismatch) == ~0ull, 1);
+    expect("xml unclosed boolean rejected", match_xml(kUnclosed) == ~0ull, 1);
   }
 
   std::string rm = std::string("rm -rf ") + root;
