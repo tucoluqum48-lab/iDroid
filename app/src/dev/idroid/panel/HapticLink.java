@@ -114,7 +114,9 @@ final class HapticLink implements Closeable {
                 LocalSocket accepted = listener.accept();
                 try (LocalSocket peer = accepted) {
                     try {
-                        dbg("accept uid=" + peer.getPeerCredentials().getUid() + " my=" + android.os.Process.myUid());
+                        android.net.Credentials cred = peer.getPeerCredentials();
+                        dbg("accept uid=" + cred.getUid() + " pid=" + cred.getPid() + " comm=" + readComm(cred.getPid())
+                                + " my=" + android.os.Process.myUid());
                     } catch (Exception ignored) { }
                     synchronized (this) {
                         if (closed) break;
@@ -158,6 +160,19 @@ final class HapticLink implements Closeable {
     }
 
     private void dbg(String s) { dbgStatic(s); }
+
+    private static String readComm(int pid) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream("/proc/" + pid + "/comm")) {
+            byte[] b = new byte[64];
+            int n = in.read(b);
+            if (n <= 0) return "?";
+            int e = 0;
+            while (e < n && b[e] != '\n' && b[e] != 0) e++;
+            return new String(b, 0, e);
+        } catch (Exception e) {
+            return "?";
+        }
+    }
 
     private static String headName(byte[] b, int n) {
         if (n >= 8) {
