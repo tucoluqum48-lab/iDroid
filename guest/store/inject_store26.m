@@ -9774,6 +9774,126 @@ hook_amsui_auth_perf(id self, SEL _cmd)
 	return rw_trace_ams_auth_task(self, _cmd, orig_amsui_auth_perf, "AMSUIAuth");
 }
 
+/* ---------------------------------------------------------------------------
+ * AMSURLSession presentation delegate fallback (amsaccountsd token update)
+ *
+ * amsaccountsd's AMSURLSession has no delegate, so a 401 challenge is answered
+ * with "Could not handle authenticate request, presentation delegate not set"
+ * (AMSErrorDomain 6, Token Update Error) and the token update lock stays taken
+ * (AMSErrorDomain 11).  Hand the challenge to an ordinary AMSAuthenticateTask
+ * (the path that already succeeds as AMSAuth[*] err=none:0) and pass its
+ * result to AMSURLSession's completion block.  Dialog requests are cancelled.
+ * ------------------------------------------------------------------------- */
+@interface RWAMSURLPresentationDelegate : NSObject
+@end
+
+static void
+rw_ams_url_delegate_finish(id completion, id result, id error)
+{
+	if (completion == nil) {
+		return;
+	}
+	((void (^)(id, id))completion)(result, error);
+}
+
+@implementation RWAMSURLPresentationDelegate
+- (void)AMSURLSession:(id)session task:(id)task handleAuthenticateRequest:(id)request completion:(id)completion
+{
+	(void)session;
+	(void)task;
+	static uint32_t seq = 0u;
+	uint32_t n = __atomic_fetch_add(&seq, 1u, __ATOMIC_RELAXED);
+	Class taskCls = objc_getClass("AMSAuthenticateTask");
+	id authTask = nil;
+	if (taskCls != Nil && request != nil) {
+		SEL initWithRequest = sel_registerName("initWithRequest:");
+		if ([(id)taskCls instancesRespondToSelector:initWithRequest]) {
+			authTask = ((id (*)(id, SEL, id))objc_msgSend)([(id)taskCls alloc], initWithRequest, request);
+		}
+	}
+	id promise = nil;
+	SEL perf = sel_registerName("performAuthentication");
+	if (authTask != nil && [authTask respondsToSelector:perf]) {
+		promise = ((id (*)(id, SEL))objc_msgSend)(authTask, perf);
+	}
+	if (n < 32u) {
+		rw_log("redwood_store[%s]: AMSURL delegate handleAuthenticateRequest[%u] req=%s task=%d promise=%d\n",
+		    g_proc, n, request != nil ? object_getClassName(request) : "nil",
+		    authTask != nil ? 1 : 0, promise != nil ? 1 : 0);
+	}
+	SEL addFinish = sel_registerName("addFinishBlock:");
+	if (promise != nil && [promise respondsToSelector:addFinish]) {
+		((void (*)(id, SEL, id))objc_msgSend)(promise, addFinish,
+		    ^(id res, id err) { rw_ams_url_delegate_finish(completion, res, err); });
+		return;
+	}
+	rw_ams_url_delegate_finish(completion, nil, nil);
+}
+
+- (void)AMSURLSession:(id)session task:(id)task handleDialogRequest:(id)request completion:(id)completion
+{
+	(void)session;
+	(void)task;
+	(void)request;
+	rw_log("redwood_store[%s]: AMSURL delegate handleDialogRequest -> empty\n", g_proc);
+	rw_ams_url_delegate_finish(completion, nil, nil);
+}
+@end
+
+static IMP g_orig_ams_sess_delegate_get = NULL;
+static IMP g_orig_ams_sess_delegate_set = NULL;
+static RWAMSURLPresentationDelegate *g_rw_ams_delegate = nil;
+static bool g_ams_url_delegate_hooked = false;
+
+static id
+hook_ams_sess_delegate_get(id self, SEL _cmd)
+{
+	id d = g_orig_ams_sess_delegate_get != NULL
+	    ? ((id (*)(id, SEL))g_orig_ams_sess_delegate_get)(self, _cmd) : nil;
+	if (d != nil) {
+		return d;
+	}
+	@synchronized ([RWAMSURLPresentationDelegate class]) {
+		if (g_rw_ams_delegate == nil) {
+			g_rw_ams_delegate = [[RWAMSURLPresentationDelegate alloc] init];
+		}
+	}
+	return g_rw_ams_delegate;
+}
+
+static void
+hook_ams_sess_delegate_set(id self, SEL _cmd, id del)
+{
+	if (g_orig_ams_sess_delegate_set != NULL) {
+		((void (*)(id, SEL, id))g_orig_ams_sess_delegate_set)(self, _cmd, del);
+	}
+}
+
+static void
+rw_install_ams_url_delegate_hook(void)
+{
+	if (g_ams_url_delegate_hooked || strcmp(g_proc, "amsaccountsd") != 0) {
+		return;
+	}
+	Class cls = objc_getClass("AMSURLSession");
+	if (cls == Nil) {
+		return;
+	}
+	int cnt = 0;
+	if (rw_hook_method("AMSURLSession", "delegate", false,
+	        (IMP)hook_ams_sess_delegate_get, (IMP *)&g_orig_ams_sess_delegate_get)) {
+		cnt++;
+	}
+	if (rw_hook_method("AMSURLSession", "setDelegate:", false,
+	        (IMP)hook_ams_sess_delegate_set, (IMP *)&g_orig_ams_sess_delegate_set)) {
+		cnt++;
+	}
+	if (cnt > 0) {
+		g_ams_url_delegate_hooked = true;
+		rw_log("redwood_store[amsaccountsd]: AMSURLSession presentation delegate fallback armed (%d)\n", cnt);
+	}
+}
+
 static id (*orig_ams_ps_perf)(id, SEL);
 static id (*orig_amsui_ps_perf)(id, SEL);
 static BOOL (*orig_la_can_eval)(id, SEL, NSInteger, NSError *__autoreleasing *);
@@ -10023,6 +10143,7 @@ rw_install_auth_diag_hooks(void)
 			done_la = true;
 		}
 	}
+	rw_install_ams_url_delegate_hook();
 	rw_install_nserror_diag_hooks();
 }
 
