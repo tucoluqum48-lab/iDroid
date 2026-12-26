@@ -609,7 +609,7 @@ void exec_affinity(const char* path) {
   if (active && !sched_setaffinity(0, sizeof original, &original)) active = nullptr;
 }
 
-// The strings added to a program's environment, into `out` (room for 19): the --system-env
+// The strings added to a program's environment, into `out` (room for 20): the --system-env
 // ones, the --guest-env ones unless --only names other programs (some daemons do not survive
 // a changed environment), and the panel's, which every program gets. Returns how many.
 int guest_env(const char* gpath, const char** out, int cap, std::string& dyld_env) {
@@ -637,14 +637,19 @@ int guest_env(const char* gpath, const char** out, int cap, std::string& dyld_en
     out[n++] = bluetooth::kTransport;
   const std::string conf_libs = match_guest_inject_dylibs(gpath);
 
-  // Only SpringBoard draws the shared status bar. Keep the stock selection
-  // for islands and 3x screens, and respect explicit developer overrides.
-  if (dyld_libs.empty() && identity::phone() && identity::display_scale() == 2 &&
-      !strcmp(gpath, "/System/Library/CoreServices/SpringBoard.app/SpringBoard") &&
-      !iokit::has_dynamic_island()) {
-    char host[path::kMax];
-    if (path::resolve("/usr/libexec/idroid-status-bar.dylib", true, host) == 0 && access(host, R_OK) == 0)
-      dyld_libs = "/usr/libexec/idroid-status-bar.dylib";
+  // Only SpringBoard draws the shared status bar and the Home Screen. The library keeps the
+  // stock choice where there is one, and is told where the panel has its camera hole. Respect
+  // developer overrides.
+  if (identity::phone() &&
+      !strcmp(gpath, "/System/Library/CoreServices/SpringBoard.app/SpringBoard")) {
+    if (dyld_libs.empty()) {
+      char host[path::kMax];
+      if (path::resolve("/usr/libexec/idroid-status-bar.dylib", true, host) == 0 && access(host, R_OK) == 0)
+        dyld_libs = "/usr/libexec/idroid-status-bar.dylib";
+    }
+    static const char* hole = getenv("IDROID_CAMERA_HOLE");
+    static const std::string variable = std::string("IDROID_CAMERA_HOLE=") + (hole ? hole : "");
+    if (hole) out[n++] = variable.c_str();
   }
   // Only the system Camera needs CameraUI's dual-wide zoom conversion adjusted.
   if (dyld_libs.empty() && identity::phone() && std::string_view(gpath).ends_with("/Camera.app/Camera")) {
