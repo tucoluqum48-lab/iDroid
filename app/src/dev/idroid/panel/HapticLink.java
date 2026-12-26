@@ -5,6 +5,9 @@ package dev.idroid.panel;
 import android.content.Context;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.net.LocalSocketAddress;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -169,6 +172,48 @@ final class HapticLink implements Closeable {
         return true;
     }
 
+    private static AudioTrack clickTrack;
+    private static boolean clickFailed;
+
+    /** Keyboard click fallback: iOS's own keyboard sound is not output on this guest, so one
+     *  is synthesized here and played when libidroid_haptic reports a key press (FFKBD001). */
+    private static synchronized void click() {
+        try {
+            if (clickTrack == null) {
+                if (clickFailed) return;
+                int sr = 48000;
+                int n = 864;  // 18 ms
+                short[] pcm = new short[n];
+                java.util.Random rnd = new java.util.Random(7);
+                for (int i = 0; i < n; i++) {
+                    double t = i / (double) sr;
+                    double env = Math.exp(-t / 0.0035);
+                    double s = 0.55 * Math.sin(2 * Math.PI * 2600 * t) + 0.45 * (rnd.nextDouble() * 2 - 1);
+                    pcm[i] = (short) (s * env * 14000);
+                }
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+                AudioTrack t = new AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(new AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sr)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                        .setBufferSizeInBytes(pcm.length * 2)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build();
+                t.write(pcm, 0, pcm.length);
+                clickTrack = t;
+            }
+            clickTrack.stop();
+            clickTrack.reloadStaticData();
+            clickTrack.play();
+        } catch (Throwable e) {
+            clickFailed = true;
+        }
+    }
+
     private void play(FileDescriptor fd) throws ErrnoException {
         HapticDetector detector = null;
         long deadline = System.currentTimeMillis() + 30_000;
@@ -194,11 +239,13 @@ final class HapticLink implements Closeable {
                 dbg("read n=" + n + " head=" + headName(record, n));
                 // FruitFrame's libidroid_haptic tags its records with an 8-byte magic before
                 // the 16-bit mono PCM ("FFHAPTIC" for system feedback, "FFKBD001" for a key).
-                if (n >= 8 && (tag8(record, "FFHAPTIC") || tag8(record, "FFKBD001"))) {
+                boolean keyPressed = n >= 8 && tag8(record, "FFKBD001");
+                if (n >= 8 && (tag8(record, "FFHAPTIC") || keyPressed)) {
                     System.arraycopy(record, 8, record, 0, n - 8);
                     n -= 8;
-                    if (n <= 0) continue;
+                    if (n <= 0) { if (keyPressed) click(); continue; }
                 }
+                if (keyPressed) click();
                 // A record read while the guard was still closed may already postdate
                 // readiness (the poll above spanned it): start detection on it instead
                 // of discarding the first post-guard record.
