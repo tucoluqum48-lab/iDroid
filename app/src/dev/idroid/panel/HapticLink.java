@@ -74,6 +74,7 @@ final class HapticLink implements Closeable {
 
     private HapticLink(Context c, File home, IntSupplier audioLatencyMs) throws IOException {
         app = c.getApplicationContext();
+        debugFile = new File(new File(home, "root/private/var/idroid"), "haptic-java.log");
         File path = new File(home, "haptic.sock");  // beside the root: where ikernel looks
         path.delete();  // only here: as this link closes, the next one's may be there
         bound = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
@@ -140,15 +141,20 @@ final class HapticLink implements Closeable {
      *  guard opens are read and discarded as they come (never queued for playback), and
      *  detection starts fresh from the first record after the guard; a 30 s deadline stops
      *  a boot that never reaches the guard from pinning this thread on the connection. */
-    private void dbg(String s) {
+    private static volatile File debugFile;
+
+    private static void dbgStatic(String s) {
         try {
-            File dir = new File(Kernel.home(app), "root/private/var/idroid");
-            dir.mkdirs();
-            try (FileOutputStream out = new FileOutputStream(new File(dir, "haptic-java.log"), true)) {
+            File f = debugFile;
+            if (f == null) return;
+            f.getParentFile().mkdirs();
+            try (FileOutputStream out = new FileOutputStream(f, true)) {
                 out.write((s + "\n").getBytes());
             }
         } catch (Exception ignored) { }
     }
+
+    private void dbg(String s) { dbgStatic(s); }
 
     private static String headName(byte[] b, int n) {
         if (n >= 8) {
@@ -232,6 +238,7 @@ final class HapticLink implements Closeable {
                     Log.w(TAG, "cannot initialize haptics", e);
                     return;
                 }
+                dbgStatic("haptics ready " + (ready != null ? ready.getClass().getSimpleName() : "null"));
                 synchronized (this) {
                     if (!closed) target = ready;
                 }
@@ -260,6 +267,7 @@ final class HapticLink implements Closeable {
 
         @Override
         public void tap(float strength, float hz) {
+            dbgStatic("detector tap strength=" + strength + " hz=" + hz);
             dispatch(() -> target.tap(strength, hz), false);
         }
 
