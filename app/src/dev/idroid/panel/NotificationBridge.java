@@ -366,7 +366,7 @@ public class NotificationBridge extends NotificationListenerService {
                         String strTrim2 = strArrSplit[1].trim();
                         String strTrim3 = strArrSplit[2].trim();
                         String strTrim4 = strArrSplit[3].trim();
-                        char c2 = (strArrSplit.length <= 4 || !strArrSplit[4].trim().startsWith("1")) ? c : (char) 1;
+                        boolean c2 = strArrSplit.length > 4 && strArrSplit[4].trim().startsWith("1");
                         if (!strTrim2.isEmpty()) {
                             strTrim = strTrim2;
                         } else if (strTrim.isEmpty()) {
