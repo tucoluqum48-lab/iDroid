@@ -136,6 +136,11 @@ final class HapticLink implements Closeable {
      *  guard opens are read and discarded as they come (never queued for playback), and
      *  detection starts fresh from the first record after the guard; a 30 s deadline stops
      *  a boot that never reaches the guard from pinning this thread on the connection. */
+    private static boolean tag8(byte[] b, String tag) {
+        for (int i = 0; i < 8; i++) if (b[i] != (byte) tag.charAt(i)) return false;
+        return true;
+    }
+
     private void play(FileDescriptor fd) throws ErrnoException {
         HapticDetector detector = null;
         long deadline = System.currentTimeMillis() + 30_000;
@@ -158,6 +163,13 @@ final class HapticLink implements Closeable {
                 }
                 int n = Os.read(fd, record, 0, record.length);
                 if (n <= 0) return;
+                // FruitFrame's libidroid_haptic tags its records with an 8-byte magic before
+                // the 16-bit mono PCM ("FFHAPTIC" for system feedback, "FFKBD001" for a key).
+                if (n >= 8 && (tag8(record, "FFHAPTIC") || tag8(record, "FFKBD001"))) {
+                    System.arraycopy(record, 8, record, 0, n - 8);
+                    n -= 8;
+                    if (n <= 0) continue;
+                }
                 // A record read while the guard was still closed may already postdate
                 // readiness (the poll above spanned it): start detection on it instead
                 // of discarding the first post-guard record.
