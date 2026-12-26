@@ -102,7 +102,6 @@ final class FaceLite {
     }
 
     static void verify(final Context context, final Callback callback) {
-        final List<float[]> listLoadTemplates;
         if (FaceV4.hasTemplate(context)) {
             FaceV4.verify(context, callback);
             return;
@@ -111,11 +110,13 @@ final class FaceLite {
             FaceV3.verify(context, callback);
             return;
         }
+        List<float[]> loaded;
         try {
-            listLoadTemplates = loadTemplates(templateFile(context));
+            loaded = loadTemplates(templateFile(context));
         } catch (IOException e) {
-            listLoadTemplates = null;
+            loaded = null;
         }
+        final List<float[]> listLoadTemplates = loaded;
         if (listLoadTemplates == null || listLoadTemplates.isEmpty()) {
             post(callback, false, "未录入 v2 模板", 0.0f);
         } else {
