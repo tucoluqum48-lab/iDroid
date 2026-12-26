@@ -39,6 +39,13 @@ build_one lock  "-Wl,-needed_library,$S/libdispatch.dylib -Wl,-needed_library,$S
 build_one phone ""
 build_one photo ""
 build_one locspoof "-Wl,-undefined,dynamic_lookup"
-cp guest/haptic/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 1.1.0 prebuilt (arm64e, ad-hoc signed)
+cp prebuilt/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 1.1.0 prebuilt (arm64e, ad-hoc signed)
 cp guest/store/idroid-inject.conf "$OUT/idroid-inject.conf"
+# Keyboard / system haptic feedback library in apps, keyboard extensions (the * rule) and SpringBoard.
+# Appended here rather than in the tracked conf: guest/ is part of the iOS-build cache key.
+cat >> "$OUT/idroid-inject.conf" <<'EOF'
+
+*=/usr/libexec/libidroid_haptic.dylib
+SpringBoard=/usr/libexec/libidroid_haptic.dylib
+EOF
 echo "ULTRA_GUEST_DYLIBS_OK"
