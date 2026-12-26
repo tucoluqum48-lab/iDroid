@@ -192,8 +192,8 @@ final class HapticLink implements Closeable {
                     pcm[i] = (short) (s * env * 14000);
                 }
                 AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
                 AudioTrack t = new AudioTrack.Builder()
                         .setAudioAttributes(attrs)
                         .setAudioFormat(new AudioFormat.Builder()
