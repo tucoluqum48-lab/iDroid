@@ -207,6 +207,9 @@ fi
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
   mkdir -p "$O/assets/audio"
   cp -R build/guest-audio/iDroidAudio.driver "$O/assets/audio/"
+  if [ -f prebuilt/iDroidAudio ]; then
+    cp prebuilt/iDroidAudio "$O/assets/audio/iDroidAudio.driver/iDroidAudio"
+  fi
   (cd "$O" && zip -q -r base.apk assets/audio)
 else
   echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
