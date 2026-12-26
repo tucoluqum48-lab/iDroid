@@ -579,6 +579,18 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 		}
 		return nil
 	}
+	// The kept device tree has no /product/haptics node, so MobileGestalt's
+	// DeviceSupportsClosedLoopHaptics is false and iOS looks for an old vibration motor
+	// instead of playing its haptics as waveforms on the audio driver's Actuator device.
+	// Give /product the node an iPhone's tree carries (closed-loop, supports-3rd-party-haptics).
+	if product := find(tree, "product"); product != nil && find(product, "haptics") == nil {
+		product.children = append(product.children, &regNode{
+			name: "haptics", class: "IOService",
+			chain:  []string{"IOService", "IORegistryEntry", "OSObject"},
+			planes: 2, id: id.take(),
+			props: vDict{{"closed-loop", vData(u32(1))}, {"supports-3rd-party-haptics", vData(u32(1))}},
+		})
+	}
 	// One Data volume holds everything here: without the separate User volume (and the
 	// sessions restore binds to it) the tree must not announce the split layout, or
 	// usermanagerd refuses to boot with no user sessions.
@@ -1087,7 +1099,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "26\n"
+const registryVersion = "27\n"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
