@@ -36,6 +36,7 @@ PY
 }
 
 build_one lock  "-Wl,-needed_library,$S/libdispatch.dylib -Wl,-needed_library,$S/Foundation"
+cp prebuilt/libidroid_lock.dylib "$OUT/libidroid_lock.dylib"   # FruitFrame 1.2.0 lock dylib (LAContext host face match, PABS) prebuilt
 build_one phone ""
 cp prebuilt/libidroid_phone.dylib "$OUT/libidroid_phone.dylib"   # + FFCALL01/FFNTF001 haptic tags (Linux cross-build)
 build_one photo ""

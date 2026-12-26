@@ -192,7 +192,9 @@ final class HostControls {
                     int i = readState(file, knownWifi != 0) ? 1 : 0;
                     if (i != knownWifi) {
                         knownWifi = i;
-                        applyWifi(i != 0);
+                        // The guest's Wi-Fi off is not applied: host Wi-Fi is what iOS's APNs
+                        // push goes through (with it off, no iOS notifications arrive).
+                        if (i != 0) applyWifi(true);
                         wifiSettleUntil = jElapsedRealtime + 3000;
                     } else if (jElapsedRealtime >= wifiSettleUntil) {
                         if ((zHostWifi ? 1 : 0) != knownWifi) {
