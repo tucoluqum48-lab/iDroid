@@ -168,7 +168,11 @@ final class CommBridge {
                     }
                 }
             } catch (Throwable th5) {
-                Thread.sleep(2000L);
+                try {
+                    Thread.sleep(2000L);
+                } catch (InterruptedException e) {
+                    return;
+                }
             }
         }
     }
