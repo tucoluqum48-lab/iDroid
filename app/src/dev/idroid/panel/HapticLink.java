@@ -43,7 +43,8 @@ final class HapticLink implements Closeable {
     private final LocalServerSocket listener;
     private final DelayedSink sink;
     private volatile boolean closed;
-    private LocalSocket current;  // guarded by this
+    private final java.util.Set<LocalSocket> peers =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     private static HapticLink live;
 
@@ -99,7 +100,7 @@ final class HapticLink implements Closeable {
         synchronized (this) {
             closed = true;
             shutdown(bound.getFileDescriptor());  // ends accept()
-            if (current != null) shutdown(current.getFileDescriptor());
+            for (LocalSocket p : peers) shutdown(p.getFileDescriptor());
         }
         sink.close();
     }
@@ -112,27 +113,35 @@ final class HapticLink implements Closeable {
         try {
             while (!closed) {
                 LocalSocket accepted = listener.accept();
-                try (LocalSocket peer = accepted) {
-                    try {
-                        android.net.Credentials cred = peer.getPeerCredentials();
-                        dbg("accept uid=" + cred.getUid() + " pid=" + cred.getPid() + " comm=" + readComm(cred.getPid())
-                                + " my=" + android.os.Process.myUid());
-                    } catch (Exception ignored) { }
-                    synchronized (this) {
-                        if (closed) break;
-                        current = peer;
-                    }
-                    // As it starts, iOS takes the charger it finds for one plugged in just now, and
-                    // vibrates for it, up to a second after the Home Screen is there: none of that.
-                    // play() drains and discards records until the Home Screen guard opens, then
-                    // starts detection fresh on that same connection.
-                    if (peer.getPeerCredentials().getUid() == android.os.Process.myUid())
-                        play(peer.getFileDescriptor());
-                } catch (ErrnoException | IOException e) {  // this connection's: the next may do
-                    Log.w(TAG, "haptic link", e);
-                } finally {
-                    synchronized (this) { current = null; }
+                if (accepted == null) continue;
+                boolean ours = false;
+                try {
+                    android.net.Credentials cred = accepted.getPeerCredentials();
+                    dbg("accept uid=" + cred.getUid() + " pid=" + cred.getPid() + " comm=" + readComm(cred.getPid())
+                            + " my=" + android.os.Process.myUid());
+                    ours = cred.getUid() == android.os.Process.myUid();
+                } catch (Exception ignored) { }
+                if (!ours) {
+                    try { accepted.close(); } catch (IOException ignored) { }
+                    continue;
                 }
+                // More than one iOS process keeps the actuator open at once (SpringBoard and the
+                // app whose keyboard is up, say): one connection per thread so a live one does
+                // not block the others in the listen backlog.
+                final LocalSocket peer = accepted;
+                peers.add(peer);
+                Thread t = new Thread(() -> {
+                    try {
+                        play(peer.getFileDescriptor());
+                    } catch (ErrnoException e) {
+                        Log.w(TAG, "haptic link", e);
+                    } finally {
+                        peers.remove(peer);
+                        try { peer.close(); } catch (IOException ignored) { }
+                    }
+                }, "haptic-link");
+                t.setPriority(Thread.MAX_PRIORITY - 1);
+                t.start();
             }
         } catch (IOException e) {
             if (!closed) Log.w(TAG, "haptic link closed", e);
