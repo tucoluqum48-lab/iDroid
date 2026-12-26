@@ -357,8 +357,17 @@ bool carplay_encoder_allowed() {
 // iOS starts the actuator: with no app there the haptics go nowhere. Each write is one IO
 // cycle of 16-bit samples, 48000 a second in one channel, taken whole or not at all.
 Sys open_haptic(int flags) {
-  if (strcmp(g_exe_path, "/usr/libexec/audiomxd") || (flags & O_ACCMODE) != O_WRONLY)
-    return Sys::fail(d::EACCES_);
+  if (!strcmp(g_exe_path, "/usr/libexec/audiomxd")) {
+    if ((flags & O_ACCMODE) != O_WRONLY) return Sys::fail(d::EACCES_);
+  } else {
+    // The injected feedback library (libidroid_haptic) in apps, keyboard extensions and
+    // SpringBoard writes synthesized taps to /dev/idroid-haptic directly.
+    const std::string_view p(g_exe_path);
+    const bool app = p.find("/Applications/") != std::string_view::npos ||
+                     p.find("/Bundle/Application/") != std::string_view::npos ||
+                     p.ends_with("/SpringBoard.app/SpringBoard");
+    if (!app || (flags & O_ACCMODE) == O_RDONLY) return Sys::fail(d::EACCES_);
+  }
   sockaddr_un address{};
   address.sun_family = AF_UNIX;
   if (const int plen = snprintf(address.sun_path, sizeof address.sun_path, "%s/../haptic.sock", path::root());

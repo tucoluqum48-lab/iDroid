@@ -39,5 +39,6 @@ build_one lock  "-Wl,-needed_library,$S/libdispatch.dylib -Wl,-needed_library,$S
 build_one phone ""
 build_one photo ""
 build_one locspoof "-Wl,-undefined,dynamic_lookup"
+cp guest/haptic/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 1.1.0 prebuilt (arm64e, ad-hoc signed)
 cp guest/store/idroid-inject.conf "$OUT/idroid-inject.conf"
 echo "ULTRA_GUEST_DYLIBS_OK"
