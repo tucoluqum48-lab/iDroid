@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a <a@b>
+Date: Sun, 27 Dec 2026 20:31:24 +0000
+Subject: [PATCH] runtime: dump a render stage's SPIR-V when IDROID_SPV_DUMP
+ names a directory
+
+---
+ crates/metal2vulkan-runtime/src/render.rs | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index 2755daa7224e2b17183a01ff06dc3094e5fa8c95..d453e1b607279c2c06f5a27e271da29b9dd78ca2 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -4360,6 +4360,15 @@ fn stage_module(
+         values.push((constant.id, u64::from(value)));
+     }
+     let words = specialize(&stage.spirv, &values).map_err(Error::translation)?;
++    if let Some(dir) = std::env::var_os("IDROID_SPV_DUMP") {
++        use std::sync::atomic::{AtomicU32, Ordering};
++        static N: AtomicU32 = AtomicU32::new(0);
++        let n = N.fetch_add(1, Ordering::Relaxed);
++        let path = std::path::PathBuf::from(&dir).join(format!("spv-render-{n}.bin"));
++        let bytes =
++            unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), words.len() * 4) };
++        let _ = std::fs::write(path, bytes);
++    }
+     // The translator's entry points hold no NUL; one that did would name no entry point.
+     let Ok(entry) = CString::new(stage.entry_point.as_str()) else {
+         return Err(Error::Unsupported(Gap::RenderPipeline {
