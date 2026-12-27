@@ -89,3 +89,4 @@ Runtime-allow-coherent-shader_tile_image-without-fee.patch
 Runtime-keep-renderable-two-plane-XR10-surface-targe.patch
 Runtime-query-the-copy-aspect-for-linear-image-align.patch
 Note-the-two-plane-format-table-gpu-dist-cache-key-r.patch
+air-read-old-style-alloca-without-an-explicit-type.patch
