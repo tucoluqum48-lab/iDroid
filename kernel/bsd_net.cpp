@@ -4973,7 +4973,10 @@ Sys necp_action(const uint64_t* a) {
       uint32_t flags = (cp || state.route.routed()) ? 0x1400u : 0u;
       if (!cp && state.route.expensive()) flags |= 1;
       uint32_t ftype = cp ? 3u : state.route.functional_type();
-      iface = {"en0", kInterfaceIndex, state.generation, ftype, 0, flags, 1500};
+      if (ftype == 5)
+        iface = {"pdp_ip0", kInterfaceIndex, state.generation, ftype, 0, flags, 1500};
+      else
+        iface = {"en0", kInterfaceIndex, state.generation, ftype, 0, flags, 1500};
     }
     else if (req_index == 1) iface = {"lo0", 1, 1, 1, 0, 0, 16384};
     else return Sys::fail(d::ENOENT_);
