@@ -303,10 +303,6 @@ apply() {
         return 1
     fi
     git -C "$dir" update-ref refs/idroid/applied HEAD
-    # iDroid Ultra diagnostic: an extra working-tree patch outside the cache-keyed series.
-    if [ "$name" = reims-vgpu ] && [ -f "$REPO/gpu/diag/reims-vgpu-iosurface-facts.patch" ]; then
-        git -C "$dir" apply --whitespace=nowarn "$REPO/gpu/diag/reims-vgpu-iosurface-facts.patch" || return 1
-    fi
 }
 
 while read -r name url rev; do
