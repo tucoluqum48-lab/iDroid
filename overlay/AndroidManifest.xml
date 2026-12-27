@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.idroid.ultra.privacy">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37" />
+    <application android:hasCode="false" android:label="iDroid Ultra Privacy Dot Hider" />
+    <overlay android:targetPackage="com.android.systemui" android:priority="100" android:isStatic="false" />
+</manifest>

@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a <a@b>
+Date: Sun, 27 Dec 2026 22:48:09 +0000
+Subject: [PATCH] air: read old-style alloca without an explicit type
+
+---
+ crates/metal2vulkan-air/src/bitcode/function.rs | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/crates/metal2vulkan-air/src/bitcode/function.rs b/crates/metal2vulkan-air/src/bitcode/function.rs
+index 1ddf1dea40475514fa45afb735ae10e71dc21285..3f1caa37033c2e63f8af7aad52770ba3a4d5f87d 100644
+--- a/crates/metal2vulkan-air/src/bitcode/function.rs
++++ b/crates/metal2vulkan-air/src/bitcode/function.rs
+@@ -1140,9 +1140,7 @@ impl FnDecoder {
+                 let opty = bc_ty(s, cx, r.next(s)?)?;
+                 let count = self.absolute(s, cx, r.next(s)?, opty)?;
+                 let rec = r.next(s)?;
+-                if rec & (ALLOCA_INALLOCA | ALLOCA_SWIFTERROR) != 0
+-                    || rec & ALLOCA_EXPLICIT_TYPE == 0
+-                {
++                if rec & (ALLOCA_INALLOCA | ALLOCA_SWIFTERROR) != 0 {
+                     return Err(s.unsupported(Feature::Instruction { code }));
+                 }
+                 let upper = rec >> ALLOCA_ALIGN_UPPER_SHIFT;
+@@ -1150,6 +1148,12 @@ impl FnDecoder {
+                     return Err(bad());
+                 }
+                 let align = align((rec & ALLOCA_ALIGN_LOWER) | (upper << 5)).ok_or_else(bad)?;
++                let ty_raw = if rec & ALLOCA_EXPLICIT_TYPE != 0 {
++                    ty_raw
++                } else {
++                    let ptr_ty = u32::try_from(ty_raw).map_err(|_| bad())?;
++                    u64::from(Self::contained(cx, ptr_ty, 0))
++                };
+                 let ty = bc_ty(s, cx, ty_raw)?;
+                 let raw_space = match r.opt() {
+                     Some(sp) => u32::try_from(sp).map_err(|_| bad())?,
