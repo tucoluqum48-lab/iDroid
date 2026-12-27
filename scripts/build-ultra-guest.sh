@@ -43,6 +43,24 @@ build_one photo ""
 build_one locspoof "-Wl,-undefined,dynamic_lookup"
 cp prebuilt/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 1.1.0 prebuilt (arm64e, ad-hoc signed)
 cp prebuilt/libidroid_store.dylib "$OUT/libidroid_store.dylib"     # fork store + AMS biometrics diagnostic dump (Linux cross-build)
+# Ultra: QQ / QQ camera crash: -[RgfxTexture canGenerateMipmapLevels] is missing from the kept
+# reims-graphics Metal bundle. Add it at runtime with the objc runtime when the bundle loads.
+"$CLANG" -target arm64-apple-ios16.0 -O2 -dynamiclib -nostdlib -fuse-ld=lld \
+  -Wl,-fixup_chains -Wl,-adhoc_codesign \
+  -Wl,-install_name,/usr/libexec/libidroid_gpufix.dylib \
+  -Wl,-needed_library,$S/libSystem.B.dylib \
+  -Wl,-needed_library,$S/libobjc.A.dylib \
+  -Wl,-undefined,dynamic_lookup \
+  "$PWD/tools/ultra/gpufix.c" -o "$OUT/libidroid_gpufix.dylib"
+python3 - "$OUT/libidroid_gpufix.dylib" <<'PATCHEND'
+import struct, sys
+p = sys.argv[1]
+b = bytearray(open(p, 'rb').read())
+struct.pack_into('<I', b, 8, 0x80000002)   # CPU_SUBTYPE_ARM64E
+open(p, 'wb').write(b)
+PATCHEND
+"$S/resign_adhoc" "$OUT/libidroid_gpufix.dylib" "libidroid_gpufix.dylib"
+echo "staged $OUT/libidroid_gpufix.dylib"
 cp guest/store/idroid-inject.conf "$OUT/idroid-inject.conf"
 # Keyboard / system haptic feedback library in apps, keyboard extensions (the * rule) and SpringBoard.
 # Appended here rather than in the tracked conf: guest/ is part of the iOS-build cache key.
@@ -50,5 +68,6 @@ cat >> "$OUT/idroid-inject.conf" <<'EOF'
 
 *=/usr/libexec/libidroid_haptic.dylib
 SpringBoard=/usr/libexec/libidroid_haptic.dylib
+*=/usr/libexec/libidroid_gpufix.dylib
 EOF
 echo "ULTRA_GUEST_DYLIBS_OK"
