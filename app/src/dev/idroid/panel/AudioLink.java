@@ -106,6 +106,16 @@ final class AudioLink {
     //    focus at all (see requestFocus: only on the first PCM burst), so we cannot steal it.
     // In every mute case the socket keeps draining: stopping the reader would block the
     // guest's audio server and stall its own side of the call/music, which is worse.
+    /** Whether Android is in a call or ringing for one (voice or communication mode). */
+    private boolean inCallOrRinging() {
+        android.media.AudioManager am = audioManager;
+        if (am == null) return false;
+        int mode = am.getMode();
+        return mode == android.media.AudioManager.MODE_IN_CALL
+                || mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+                || mode == android.media.AudioManager.MODE_RINGTONE;
+    }
+
     private void onFocusChange(int generation, int change) {
         synchronized (this) {
             // A callback queued for a drained/abandoned burst must not mutate the current
@@ -135,8 +145,10 @@ final class AudioLink {
                     focusGain = focusGranted ? 0.25f : 0f;
                     break;
                 case android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
-                    // Call / ringtone: silence now; Android restores focus when it ends.
-                    focusGain = 0f;
+                    // A call or its ringtone silences at once; any other transient request
+                    // (a lockscreen sound, an app on the host side) ducks so the music does
+                    // not drop out while the other sound passes.
+                    focusGain = inCallOrRinging() ? 0f : (focusGranted ? 0.25f : 0f);
                     break;
                 case android.media.AudioManager.AUDIOFOCUS_LOSS:
                     // Permanent loss is NOT auto-restored. Unregister the request so a late
