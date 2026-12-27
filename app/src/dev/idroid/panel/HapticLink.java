@@ -150,6 +150,11 @@ final class HapticLink implements Closeable {
      *  guard opens are read and discarded as they come (never queued for playback), and
      *  detection starts fresh from the first record after the guard; a 30 s deadline stops
      *  a boot that never reaches the guard from pinning this thread on the connection. */
+    private static final long KEY_DEDUPE_MS = 70;
+    private static final long UI_DEDUPE_MS = 35;
+    private static long lastKeyMs;
+    private static long lastUiMs;
+
     private static boolean tag8(byte[] b, String tag) {
         for (int i = 0; i < 8; i++) if (b[i] != (byte) tag.charAt(i)) return false;
         return true;
@@ -224,7 +229,18 @@ final class HapticLink implements Closeable {
                 if (n >= 8 && tag8(record, "FFNTF001")) { sink.buzz(true); continue; }
                 if (n >= 8 && tag8(record, "FFCALL01")) { sink.buzz(false); continue; }
                 boolean keyPressed = n >= 8 && tag8(record, "FFKBD001");
-                if (n >= 8 && (tag8(record, "FFHAPTIC") || keyPressed)) {
+                boolean uiHaptic = n >= 8 && tag8(record, "FFHAPTIC");
+                // FruitFrame 1.2.0 drops repeats: a key's feedback within 70 ms and a UI
+                // haptic within 35 ms of the last one do not buzz again.
+                long nowMs = SystemClock.uptimeMillis();
+                if (keyPressed) {
+                    if (nowMs - lastKeyMs < KEY_DEDUPE_MS) continue;
+                    lastKeyMs = nowMs;
+                } else if (uiHaptic) {
+                    if (nowMs - lastUiMs < UI_DEDUPE_MS) continue;
+                    lastUiMs = nowMs;
+                }
+                if (n >= 8 && (uiHaptic || keyPressed)) {
                     System.arraycopy(record, 8, record, 0, n - 8);
                     n -= 8;
                     if (n <= 0) { if (keyPressed) click(); continue; }
