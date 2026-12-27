@@ -113,6 +113,9 @@ public final class UltraActivity extends Activity {
         updateStatus();
         ui.switchRow(hero, "开机自动应用 Ultra 设置", "启动 iDroid 时自动执行 Root 调优、隐私覆盖与高帧率锁定",
                 prefs.getBoolean("apply_on_boot", true), (b, on) -> prefs.edit().putBoolean("apply_on_boot", on).apply());
+        ui.row(hero, "更新源", Updater.url(this).isEmpty() ? "未设置 · 点此填写" : Updater.url(this),
+                v -> Updater.editUrl(this, this::render));
+        ui.button(hero, "检查更新", v -> Updater.checkAndDownload(this));
 
         // ---- 120 fps + performance ----
         LinearLayout perf = ui.card(body, "性能与帧率");
