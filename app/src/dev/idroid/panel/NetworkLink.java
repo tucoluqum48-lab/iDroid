@@ -288,7 +288,9 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         boolean unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 || (Build.VERSION.SDK_INT >= 30 &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED));
-        if (!unmetered) value |= 64;
+        boolean cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        if (!unmetered && !cellular) value |= 64;
         if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) value |= 2;
