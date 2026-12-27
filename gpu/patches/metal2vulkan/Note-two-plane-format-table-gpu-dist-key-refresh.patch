@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: tucoluqum48-lab <tucoluqum48@gmail.com>
+Date: Sun, 27 Dec 2026 10:37:20 +0000
+Subject: [PATCH] Note the two-plane format table (gpu-dist cache-key refresh)
+
+---
+ crates/metal2vulkan/src/metal/format/planes.rs | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/crates/metal2vulkan/src/metal/format/planes.rs b/crates/metal2vulkan/src/metal/format/planes.rs
+index 5af7b4e1383a177cc7ac20072d4c4983c4e5604a..0be3d51be6e98de5cc1969d2c8bb3d254acc689d 100644
+--- a/crates/metal2vulkan/src/metal/format/planes.rs
++++ b/crates/metal2vulkan/src/metal/format/planes.rs
+@@ -61,3 +61,5 @@ pub fn plane_formats(pf: PixelFormat) -> Option<[PixelFormat; 2]> {
+         _ => None,
+     }
+ }
++
++// iDroid Ultra: gpu-dist cache-key refresh (no semantic change).
