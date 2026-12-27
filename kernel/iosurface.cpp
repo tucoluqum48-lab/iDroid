@@ -1462,6 +1462,19 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
       // An allocation that succeeded would leave its tiles blank, since nothing here
       // compresses or decompresses them.
       compress_normalize(p);
+      {
+        // Ultra diagnostic: which pixel format the guest asks a surface for.
+        static uint32_t shown = 0;
+        if (shown < 200) {
+          const char* base = strrchr(g_exe_path, '/');
+          char fmt[5] = {static_cast<char>(p.pixel_format >> 24), static_cast<char>(p.pixel_format >> 16),
+                         static_cast<char>(p.pixel_format >> 8), static_cast<char>(p.pixel_format), 0};
+          logf("ikernel: IOSurface create fmt %#x '%s' %llux%llu planes %u bpr %llu by %s",
+               p.pixel_format, fmt, (unsigned long long)p.width, (unsigned long long)p.height,
+               p.plane_count, (unsigned long long)p.bytes_per_row, base ? base + 1 : g_exe_path);
+          shown++;
+        }
+      }
       if ((p.pixel_format >> 24) == '&') {
         create_failed("compressed format, retried linear", *props, kIOReturnUnsupported, true);
         return kIOReturnUnsupported;
