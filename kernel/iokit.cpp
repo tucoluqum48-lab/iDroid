@@ -6792,6 +6792,19 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         iosurface::Props props;
         bool have = selector == 0 && surface_props(inband, &props);
         if (selector == 0 && !have) { out.ret = kIOReturnBadArgument; return true; }
+        if (have && props.pixel_format == 0x7c386630) {
+          static int shown_fmt = 0;
+          if (shown_fmt < 3) {
+            shown_fmt++;
+            std::string hex;
+            for (size_t i = 0; i < inband.size() && i < 400; ++i) {
+              char b[4];
+              snprintf(b, sizeof b, "%02x", static_cast<unsigned char>(inband[i]));
+              hex += b;
+            }
+            logf("ikernel: IOSurface props for 0x7c386630 (%zu bytes): %s", inband.size(), hex.c_str());
+          }
+        }
         std::vector<uint8_t> so;
         int32_t r = iosurface::method(selector, scalars, inband, have ? &props : nullptr, oscal, so);
         if (r) {
