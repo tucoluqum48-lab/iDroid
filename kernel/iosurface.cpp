@@ -1259,6 +1259,31 @@ void compress_normalize(Props& p) {
     case 0x26526841: clear_compressed_single(0x52476841, 8); break;  // &RhA -> RGhA
     case 0x26773372: clear_compressed_single(0x77333072, 4); break;  // &w3r -> w30r
     case 0x26323068: clear_compressed_single(0x32433068, 4); break;  // &20h -> 2C0h
+    case 0x7c386630: {  // iOS 26 camera compressed 4:2:0 (cameracaptured) -> linear 420f
+      p.pixel_format = 0x34323066;
+      p.alloc_size = 0;
+      p.bytes_per_row = 0;
+      p.bytes_per_element = 0;
+      p.element_width = 1;
+      p.element_height = 1;
+      p.plane_count = 2;
+      for (uint32_t i = 0; i < 2; ++i) {
+        Plane& pl = p.planes[i];
+        pl.width = i == 0 ? p.width : (p.width + 1) / 2;
+        pl.height = i == 0 ? p.height : (p.height + 1) / 2;
+        pl.offset = 0;
+        pl.bytes_per_row = 0;
+        pl.size = 0;
+        pl.bytes_per_element = static_cast<uint16_t>(i == 0 ? 1 : 2);
+        pl.element_width = 1;
+        pl.element_height = 1;
+        pl.base = 0;
+        pl.has_base = false;
+        pl.has_offset = false;
+        pl.ext_left = pl.ext_right = pl.ext_top = pl.ext_bottom = 0;
+      }
+      break;
+    }
     case 0x26623338: {  // &b38 -> b3a8 (10-bit color plane + 8-bit alpha plane)
       p.pixel_format = 0x62336138;
       p.alloc_size = 0;
