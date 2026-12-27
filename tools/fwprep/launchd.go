@@ -33,7 +33,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v41\n"
+const launchdPruneVersion = "p1-2-v39\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -253,8 +253,8 @@ var launchdDisabledLabels = []string{
 	"com.apple.mediaanalysisd",
 
 	// Widgets / Accessibility / Background indexers.
-	// Ultra: AccessibilityUIServer and axassetsd are kept (the Accessibility settings
-	// page crashed with nil in -[__NSArrayM insertObject:atIndex:] without them).
+	"com.apple.AccessibilityUIServer",
+	"com.apple.accessibility.axassetsd",
 	// Aborts immediately with ENODEV (FileIndexerDaemon.swift:638) after probing unsupported
 	// APFS/HFS volume fsctls and EndpointSecurity, crash-looping 20+ times during boot once
 	// searchd / spotlight.IndexAgent are available on demand.
@@ -442,10 +442,6 @@ var launchdReenabledLabels = append([]string{
 	// through their Mach services. They need no eager startup (#3820).
 	"com.apple.deviceconfigurationd",
 	"com.apple.DeviceConfigurationAgent",
-	// Ultra: back on for the Accessibility settings page (Preferences crashed with a nil
-	// in -[__NSArrayM insertObject:atIndex:] while these were disabled).
-	"com.apple.AccessibilityUIServer",
-	"com.apple.accessibility.axassetsd",
 }, accountServiceLabels...)
 
 // Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table. None:
