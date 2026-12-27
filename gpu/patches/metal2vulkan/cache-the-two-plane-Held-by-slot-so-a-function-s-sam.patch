@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a <a@b>
+Date: Sun, 27 Dec 2026 21:08:45 +0000
+Subject: [PATCH] cache the two-plane Held by slot so a function's sample sites
+ share its format tests
+
+---
+ crates/metal2vulkan/src/lower/emit.rs         | 26 ++++++++++----
+ .../metal2vulkan/src/lower/texture/planes.rs  | 35 +++++++++++++++++--
+ 2 files changed, 52 insertions(+), 9 deletions(-)
+
+diff --git a/crates/metal2vulkan/src/lower/emit.rs b/crates/metal2vulkan/src/lower/emit.rs
+index b0bf313c3a438409cabfbb03f1ffbbd9eb565ed5..64aed07710f69bb4db321db8be043411229a9534 100644
+--- a/crates/metal2vulkan/src/lower/emit.rs
++++ b/crates/metal2vulkan/src/lower/emit.rs
+@@ -34,7 +34,7 @@
+ //! the emitter and surfaced by [`emit_module`] in place of the builder error that aborted the walk.
+ 
+ use std::cell::RefCell;
+-use std::collections::{BTreeMap, BTreeSet};
++use std::collections::{BTreeMap, BTreeSet, HashMap};
+ use std::rc::Rc;
+ 
+ use crate::air::ir::{Body, InstId, InstKind, Value, ValueId, ValueIndex};
+@@ -55,7 +55,9 @@ use crate::spirv::builder::constructs::{ArmEnd, ArmFn};
+ use crate::spirv::builder::{FunctionBuilder, ModuleBuilder};
+ use crate::spirv::dead::{remove_dead_keeping, Offer};
+ use crate::spirv::error::{BResult, BuildError, Dangling};
+-use crate::spirv::ids::{BlockId as SBlockId, DemoteTy, GlobalId, TypeId, Value as SValue, VarId};
++use crate::spirv::ids::{
++    BlockId as SBlockId, DemoteTy, FuncId, GlobalId, TypeId, Value as SValue, VarId,
++};
+ use crate::spirv::ir::{
+     BinOp, ConstBits, Constant, ConvOp, ExecMode, ExecModel, MemAccess, PushMember, Type,
+     TypedModule, ValueOrigin,
+@@ -173,6 +175,9 @@ pub struct EmitCx<'a> {
+     /// or in the block the entry hooks end in, each with the SPIR-V block it was emitted in
+     /// ([`Invariant`]).
+     memo: Vec<(Invariant, SValue, SBlockId)>,
++    /// The two-plane (`lower::texture::planes`) held textures already built in this function,
++    /// by slot: every sample, gather and read of one slot reuses them.
++    pub(crate) held_cache: Vec<(u32, crate::lower::texture::planes::Held)>,
+     /// The SPIR-V blocks the open block's top-level code ran through, in order: a value emitted
+     /// in one of them dominates everything the block emits after it.
+     spine: Vec<SBlockId>,
+@@ -226,6 +231,8 @@ pub struct EmitCx<'a> {
+     /// The routines that filter a `BGR10_XR_sRGB` texture's decoded texels, by shape and by the
+     /// types of their call's arguments (`sampler::xr_srgb`).
+     pub(crate) xr_filters: crate::lower::sampler::xr_srgb::Filters,
++    /// The shared extended-range decode routines, indexed by the shape of their sites.
++    pub(crate) decodes: HashMap<crate::lower::texture::extended_unorm::Routine, FuncId>,
+     /// The quad votes and lanes the open SPIR-V block's fragment quad operations made, which its
+     /// later ones share (`simd::QuadSeen`).
+     pub(crate) quad: Rc<RefCell<crate::lower::simd::QuadSeen>>,
+@@ -312,6 +319,7 @@ impl<'a> EmitCx<'a> {
+             env: Vec::new(),
+             bound: Vec::new(),
+             memo: Vec::new(),
++            held_cache: Vec::new(),
+             spine: Vec::new(),
+             entry_block: None,
+             hooks_block: None,
+@@ -326,6 +334,7 @@ impl<'a> EmitCx<'a> {
+             sampling: Default::default(),
+             xr_transfers: self.xr_transfers.clone(),
+             xr_filters: self.xr_filters.clone(),
++            decodes: self.decodes.clone(),
+             quad: Default::default(),
+         }
+     }
+@@ -341,6 +350,7 @@ impl<'a> EmitCx<'a> {
+         self.fence_words.extend(routine.fence_words);
+         self.xr_transfers.extend(routine.xr_transfers);
+         self.xr_filters.extend(routine.xr_filters);
++        self.decodes.extend(routine.decodes);
+     }
+ 
+     /// Record a plan/emission mismatch and abort the walk with a builder error.
+@@ -692,11 +702,8 @@ impl<'a> EmitCx<'a> {
+         Ok((before, limit))
+     }
+ 
+-    /// Texture slot `texture`'s extended-range decode for a site whose value is `width` lanes of
+-    /// kind `lanes` (`lower::texture::extended_unorm::Decode`, as its `count` parts): `make`'s
+-    /// values, made once in the function's first block from the slot's word, a push field
+-    /// [`EmitCx::load_push_fields`] loads there, and constants, so they dominate every site and
+-    /// each site of the binding adds its arithmetic and one select, no test of its own.
++    /// A slot's invariant inputs to the extended-range decode and filter. The
++    /// first block computes them once, dominating every site of that slot.
+     pub(crate) fn extended_decode(
+         &mut self,
+         fb: &mut FunctionBuilder<'_>,
+@@ -1014,6 +1021,8 @@ impl<'a> Emitter<'a> {
+                 env: vec![None; plan.values.len()],
+                 bound: Vec::new(),
+                 memo: Vec::new(),
++                held_cache: Vec::new(),
++            held_cache: Vec::new(),
+                 spine: Vec::new(),
+                 entry_block: None,
+                 hooks_block: None,
+@@ -1028,6 +1037,7 @@ impl<'a> Emitter<'a> {
+                 sampling: Default::default(),
+                 xr_transfers: Default::default(),
+                 xr_filters: Default::default(),
++                decodes: Default::default(),
+                 quad: Default::default(),
+             },
+             vars: None,
+@@ -1689,6 +1699,8 @@ pub fn emit_module(e: &Entry, plan: &Plan, m: &mut Meter) -> Result<Emitted, Err
+                 .begin_hooks(&fb)
+                 // The push fields, the floor's tail folded into them (`EmitCx::fold_tail`).
+                 .and_then(|()| em.cx.load_push_fields(&mut fb))
++                // A kernel's threadgroup memory starts at zero, which its threads write first.
++                .and_then(|()| access::local::emit_entry(&mut em.cx, &mut fb))
+                 .and_then(|()| dispatch::emit_entry(&mut em.cx, &mut fb))
+                 // What the invocation draws before any hook reads an index.
+                 .and_then(|()| stage_io::emit_draw_entry(&mut em.cx, &mut fb))
+diff --git a/crates/metal2vulkan/src/lower/texture/planes.rs b/crates/metal2vulkan/src/lower/texture/planes.rs
+index e273727f96bc966065d9f62eac251491846bf4a2..be21eca1d663074bfa65a6b1ef351cf0f442e8d7 100644
+--- a/crates/metal2vulkan/src/lower/texture/planes.rs
++++ b/crates/metal2vulkan/src/lower/texture/planes.rs
+@@ -432,6 +432,11 @@ pub(crate) fn held(
+     fb: &mut FunctionBuilder<'_>,
+     bound: Bound,
+ ) -> BResult<Option<Held>> {
++    if let Bound::Slot(index) = bound {
++        if let Some((_, held)) = cx.held_cache.iter().find(|(i, _)| *i == index) {
++            return Ok(Some(held.clone()));
++        }
++    }
+     let zero = ku(fb, 0)?;
+     let three = ku(fb, 0b11)?;
+     // Each format's test, from the slot's word's format or the handle's marks.
+@@ -513,13 +518,39 @@ pub(crate) fn held(
+     let shift = ku(fb, matrix_shift)?;
+     let matrix = fb.binary(BinOp::ShiftRightLogical, bits, shift)?;
+     let matrix = fb.binary(BinOp::BitwiseAnd, matrix, three)?;
+-    Ok(Some(Held {
++    let (test, alpha) = if cx.decl.families.texture.occupancy.is_some() {
++        let element = match bound {
++            Bound::Slot(index) => super::emit::identity_id(cx, fb, index)?.0,
++            Bound::Handle(handle) => {
++                let h = cx.operand(fb, handle)?;
++                super::emit::heap_element_index(cx, fb, h)?
++            }
++        };
++        let live = super::emit::occupancy_live(
++            cx,
++            fb,
++            crate::pipeline::OCCUPANCY_SECOND_PLANE_WORD_BASE,
++            element,
++        )?
++        .expect("occupancy checked above");
++        (
++            fb.binary(BinOp::LogicalAnd, test, live)?,
++            fb.binary(BinOp::LogicalAnd, alpha, live)?,
++        )
++    } else {
++        (test, alpha)
++    };
++    let held = Held {
+         test,
+         full,
+         matrix,
+         formats,
+         alpha,
+-    }))
++    };
++    if let Bound::Slot(index) = bound {
++        cx.held_cache.push((index, held.clone()));
++    }
++    Ok(Some(held))
+ }
+ 
+ /// Heap handle `h` (a `u32`) of a texture whose resource ID's word is `word`: under
