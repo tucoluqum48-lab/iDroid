@@ -2178,6 +2178,11 @@ bool is_protected_daemon(const char* path) {
       "mobileactivationd",    "adid",                "ctkd",             "akd",
       "accountsd",            "appstored",           "storekitd",        "identityservicesd",
       "appleaccountd",        "apsd",                "authd",
+      // iDroid Ultra fork: the 0.12 reclaim paths shed/kill these and break network/store.
+      "nehelper",             "amsaccountsd",        "itunesstored",     "fairplaydeviceidentityd",
+      "cloudphotod",          "assetsd",             "profiled",         "misagent",
+      "manageddeviced",       "sleepd",              "mediaremoted",     "spaceattributiond",
+      "intelligentroutingd",  "geod",                "dmd",              "followupd",
   };
   for (std::string_view k : kCore)
     if (base == k) return true;
@@ -2319,10 +2324,7 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
   const bool bg_daemon_pressure =
       hidden_long && swap_used_pct >= 25 && pct < 35 && (live_procs == 0 || live_procs > 110);
   if (fg_daemon_pressure || bg_daemon_pressure) {
-    // iDroid Ultra fork: 0.12's swap-pressure idle-daemon shedding is too aggressive on
-    // this 16GB+ZRAM host — it killed nehelper (network), mobileactivationd (Apple ID),
-    // profiled/misagent/... Leave it off until upstream narrows the victim set.
-    p.shed_idle_daemons = false;
+    p.shed_idle_daemons = true;
     p.early_appex_limit = 8;
     if (p.swap_budget < 4) p.swap_budget = 4;
   }
@@ -2356,10 +2358,6 @@ bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_
 IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int live_procs,
                                 bool is_mac) {
   IdleExitPolicy p{};
-  // iDroid Ultra fork: disabled. 0.12's idle-exit reaper kills amsaccountsd, itunesstored,
-  // appstored, mobileactivationd, fairplaydeviceidentityd, profiled ... after 30-120 s idle,
-  // which leaves the App Store blank/unreachable and Apple ID sign-in failing ("unknown error").
-  return p;
   // XNU disables the long-idle reaper on macOS (MEMORYSTATUS_REAPER_ENABLED_DEFAULT = FALSE).
   if (is_mac) return p;
   constexpr int64_t kSec = 1000000000LL;
