@@ -2301,6 +2301,10 @@ bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_
 IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int live_procs,
                                 bool is_mac) {
   IdleExitPolicy p{};
+  // iDroid Ultra fork: disabled. 0.12's idle-exit reaper kills amsaccountsd, itunesstored,
+  // appstored, mobileactivationd, fairplaydeviceidentityd, profiled ... after 30-120 s idle,
+  // which leaves the App Store blank/unreachable and Apple ID sign-in failing ("unknown error").
+  return p;
   // XNU disables the long-idle reaper on macOS (MEMORYSTATUS_REAPER_ENABLED_DEFAULT = FALSE).
   if (is_mac) return p;
   constexpr int64_t kSec = 1000000000LL;
