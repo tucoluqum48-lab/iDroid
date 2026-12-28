@@ -35,11 +35,11 @@ final class AudioLink {
     /** Silence after the last received PCM chunk before stopping the track to avoid underruns. */
     private static final int IDLE_MS = 50;
     /** Target jitter cushion ahead of the playback head: absorbs a 21.3 ms guest IO cycle. */
-    private static final int TARGET_MS = 25;
+    private static final int TARGET_MS = 50;
     /** Requested track capacity, subject to Android's minimum. */
-    private static final int BUFFER_MS = 60;
+    private static final int BUFFER_MS = 120;
     /** Discard oldest queued stream frames if total lag exceeds this threshold. */
-    private static final int MAX_LAG_MS = 120;
+    private static final int MAX_LAG_MS = 200;
     /** Upper bound on reported audio-to-haptic sync delay. */
     private static final int MAX_SYNC_MS = 250;
     /** Conservative initial HAL output latency estimate until AudioTrack.getTimestamp locks in. */
@@ -522,11 +522,14 @@ final class AudioLink {
                     }
                     int n = joined;
                     if (n == 0) {
+                        long readT0 = android.os.SystemClock.uptimeMillis();
                         try {
                             n = in.read(buf, carry, buf.length - carry);
                         } catch (SocketTimeoutException e) {
                             n = 0;
                         }
+                        long readMs = android.os.SystemClock.uptimeMillis() - readT0;
+                        if (readMs >= 30) Log.w(TAG, "read block " + readMs + "ms n=" + n);
                     }
                     // A clean speaker close can follow the final PCM write immediately.
                     // Drain on EOF too, before release discards the queued frames.
