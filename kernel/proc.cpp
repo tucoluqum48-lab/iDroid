@@ -2218,6 +2218,8 @@ bool is_early_shed_appex(const char* path) {
   const size_t slash = gp.rfind('/', appex);
   const std::string_view bundle =
       (slash == std::string_view::npos) ? gp.substr(0, appex) : gp.substr(slash + 1, appex - slash - 1);
+  // iDroid Ultra fork: the Weather widget gets shed and then shows "天气不可用" on the Home Screen.
+  if (bundle == "WeatherWidget") return false;
   return bundle.find("Widget") != std::string_view::npos ||
          bundle.find("Poster") != std::string_view::npos ||
          bundle.find("Wallpaper") != std::string_view::npos ||
@@ -2401,8 +2403,9 @@ bool is_reapable_idle_exit(const char* path, const DirtyState& dirty, const Memo
   }
   if (is_protected_daemon(path)) return false;
   const std::string_view gp(path);
-  if (gp.find(".appex/") != std::string_view::npos)
-    return allow_early_appex && is_early_shed_appex(path);
+  // iDroid Ultra fork: never idle-exit widget extensions (.appex): widgets then show blank
+  // ("天气不可用") until the user opens the app.
+  if (gp.find(".appex/") != std::string_view::npos) return false;
   if (gp.find(".app/") != std::string_view::npos) return false;
   return gp.starts_with("/usr/libexec/") || gp.starts_with("/System/Library/");
 }
