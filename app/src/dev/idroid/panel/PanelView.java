@@ -261,6 +261,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private ReadyRedraw readyRedraw;   // guarded by lock: only the current connection's fallback
     private boolean ready;             // guarded by lock; iOS said its Home Screen is up
     private long connectedAt;          // guarded by lock
+    private long dbgLast;
     // Guarded by lock: the frames after iOS's word, how many there were then, how many were last
     // seen and when, and when the first after it came (0: none yet).
     private long readyAt, framesAtReady, framesSeen, lastFrameAt, firstFrameAt;
@@ -1735,7 +1736,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         // A companion can already have a live face when the phone reopens it.
         // Carousel does not publish SpringBoard's home-ready marker either.
         if (mac || remote != null || homeView || WatchActivity.companion) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
-        return BootWait.panelReady(connected, ready, bootShown, now - connectedAt, readyAtLatest);
+        boolean readyNow = BootWait.panelReady(connected, ready, bootShown, now - connectedAt, readyAtLatest);
+        if (now - dbgLast > 1000) {
+            dbgLast = now;
+            try (java.io.FileOutputStream f = new java.io.FileOutputStream(
+                    new java.io.File(getContext().getFilesDir(), "panel-up.log"), true)) {
+                f.write((now + " connected=" + connected + " ready=" + ready + " bootShown=" + bootShown
+                        + " sinceConn=" + (now - connectedAt) + " up=" + readyNow + "\n").getBytes());
+            } catch (Throwable ignored) { }
+        }
+        return readyNow;
     }
 
     /** iosShown without moving anything on. Holds lock. */
