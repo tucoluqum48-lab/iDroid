@@ -79,6 +79,10 @@ void spoof_model(const char* model, const char* board, const char* target_type) 
   if (!model || !*model || strncmp(model, "iPhone", 6) != 0) return;
   get();  // load root's identity file first, then override the reported strings
   set(g_id.machine, sizeof g_id.machine, model);
+  set(g_root_machine, sizeof g_root_machine, model);
+  // 0.12 only clears the MobileGestalt cache (so iOS rebuilds the model from the spoofed
+  // machine) when the model is marked overridden; without this the cache keeps the old model.
+  g_model_overridden = true;
   if (board && *board) set(g_id.board, sizeof g_id.board, board);
   if (target_type && *target_type) set(g_id.target_type, sizeof g_id.target_type, target_type);
 }
