@@ -1,4 +1,5 @@
 #!/bin/sh
+# Ultra ios key bump: guest-store added to the ios pack tar
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Builds the unified iDroid guest daemon (guest/daemon, Swift + Objective-C/C)
