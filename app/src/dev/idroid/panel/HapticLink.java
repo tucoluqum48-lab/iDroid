@@ -32,6 +32,13 @@ import java.util.function.IntSupplier;
  * kernel/bsd.cpp) and sends a record each IO cycle: 16-bit samples, 48 kHz, one channel.
  */
 final class HapticLink implements Closeable {
+
+    private void dbg(String s) {
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(
+                new java.io.File(app.getFilesDir(), "haptic-debug.log"), true)) {
+            f.write((SystemClock.uptimeMillis() + " " + s + "\n").getBytes());
+        } catch (Throwable ignored) { }
+    }
     private static final String TAG = "iDroidHaptic";
     private static final int RATE = 48000;
     private static final int STOPPED_MS = 100;  // without a record: iOS stopped the actuator
@@ -124,6 +131,7 @@ final class HapticLink implements Closeable {
                 // app whose keyboard is up, say): one connection per thread so a live one does
                 // not block the others in the listen backlog.
                 final LocalSocket peer = accepted;
+                dbg("accept");
                 peers.add(peer);
                 Thread t = new Thread(() -> {
                     try {
@@ -224,6 +232,7 @@ final class HapticLink implements Closeable {
                 }
                 int n = Os.read(fd, record, 0, record.length);
                 if (n <= 0) return;
+                if (n >= 8) dbg("read " + n + " " + new String(record, 0, 8));
                 // FruitFrame's libidroid_haptic tags its records with an 8-byte magic before
                 // the 16-bit mono PCM ("FFHAPTIC" for system feedback, "FFKBD001" for a key).
                 if (n >= 8 && tag8(record, "FFNTF001")) { sink.buzz(true); continue; }
