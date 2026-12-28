@@ -245,17 +245,16 @@ final class HapticLink implements Closeable {
                 if (keyPressed) {
                     if (nowMs - lastKeyMs < KEY_DEDUPE_MS) continue;
                     lastKeyMs = nowMs;
-                    // FruitFrame 1.2.0 DirectVibrator: a key's tap, then the synthesised click.
-                    sink.tap(0.18f, 300f);
-                    click();
-                    continue;
-                }
-                if (uiHaptic) {
+                } else if (uiHaptic) {
                     if (nowMs - lastUiMs < UI_DEDUPE_MS) continue;
                     lastUiMs = nowMs;
-                    sink.tap(0.45f, 190f);
-                    continue;
                 }
+                if (n >= 8 && (uiHaptic || keyPressed)) {
+                    System.arraycopy(record, 8, record, 0, n - 8);
+                    n -= 8;
+                    if (n <= 0) { if (keyPressed) click(); continue; }
+                }
+                if (keyPressed) click();
                 // A record read while the guard was still closed may already postdate
                 // readiness (the poll above spanned it): start detection on it instead
                 // of discarding the first post-guard record.

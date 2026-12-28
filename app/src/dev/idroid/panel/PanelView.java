@@ -226,7 +226,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 orientationResyncPosted = false;
                 orientationResyncGen++;
                 readyStamp = 0;
-                firstConnectedAt = 0;
                 resetOrientation = true;
             }
         }
@@ -262,7 +261,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private ReadyRedraw readyRedraw;   // guarded by lock: only the current connection's fallback
     private boolean ready;             // guarded by lock; iOS said its Home Screen is up
     private long connectedAt;          // guarded by lock
-    private long firstConnectedAt;     // guarded by lock: first panel connection of this boot (not reset by reconnects)
     // Guarded by lock: the frames after iOS's word, how many there were then, how many were last
     // seen and when, and when the first after it came (0: none yet).
     private long readyAt, framesAtReady, framesSeen, lastFrameAt, firstFrameAt;
@@ -1737,8 +1735,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         // A companion can already have a live face when the phone reopens it.
         // Carousel does not publish SpringBoard's home-ready marker either.
         if (mac || remote != null || homeView || WatchActivity.companion) return connected && (DisplayLink.frames() + linkFrames > 0 || now - connectedAt >= readyAtLatest);
-        long since = now - (firstConnectedAt != 0 ? firstConnectedAt : connectedAt);
-        return BootWait.panelReady(connected, ready, bootShown, since, readyAtLatest);
+        return BootWait.panelReady(connected, ready, bootShown, now - connectedAt, readyAtLatest);
     }
 
     /** iosShown without moving anything on. Holds lock. */
@@ -2058,7 +2055,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (isConnected && stats != null) stats.connection(android.os.SystemClock.elapsedRealtime());
             connected = isConnected;
             connectedAt = now;
-            if (isConnected && firstConnectedAt == 0) firstConnectedAt = now;
             if (!isConnected) cursorVisible = false;
             if (wasUp) downSince = now;
         }
