@@ -653,6 +653,10 @@ public final class SettingsActivity extends Activity {
                 getString(R.string.settings_shutdown_all),
                 getString(R.string.settings_shutdown_all_detail), null,
                 v -> confirmShutdownAll());
+        g = group(null);
+        ui.leadingRow(g, R.drawable.ic_ui_home_controls, 0xFFFF2D55,
+                "iDroid Ultra", "强制 120 帧 · Root 增强 · 隐私绿点 · 手势盾 · 机型伪装", null,
+                v -> startActivity(new android.content.Intent(this, UltraActivity.class)));
 
         homeResults = group(null);
         homeResults.setVisibility(View.GONE);
@@ -1527,6 +1531,9 @@ public final class SettingsActivity extends Activity {
     }
 
     private void renderBootstrapSection(Device current) {
+
+        // iDroid Ultra fork: Irisin bootstrap / plugin injection removed from this build.
+        if (true) return;
         java.io.File root = new java.io.File(Kernel.home(this), "root");
         DaemonClient.BootstrapInfo local = DaemonClient.readLocalBootstrap(root);
         boolean haveLive = bootstrapLiveChecked && current.model.equals(bootstrapLiveModel);
