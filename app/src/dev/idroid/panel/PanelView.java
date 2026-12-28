@@ -1951,10 +1951,26 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** The rate to ask for now: `requestedHz`, capped at the saver rate (60 Hz) under saver. */
     private int effectiveHz(boolean saver) {
+        Context ctx = getContext();
+        if (UltraPrefs.forceFps(ctx) && Device.current(ctx) != Device.MAC) {
+            int forced = Math.round(Gpu.forcedRate(ctx, UltraPrefs.forcedHz(ctx)));
+            if (forced >= 10) return forced;
+        }
         if (!saver) return requestedHz;
         int hz = Math.round(Gpu.allowedRate(getContext(), true));
         if (hz < 10) hz = 60;
         return requestedHz > 0 ? Math.min(hz, requestedHz) : hz;
+    }
+
+    /** Ultra's 1 Hz guard: re-assert both the layer and window mode without resetting anything. */
+    void forceReapplyRate() {
+        int hz = effectiveHz(false);
+        if (hz > 0) applyRate(hz);
+    }
+
+    /** Ultra's refresh calibration: re-assert the guest's rate, honoring battery saver. */
+    void reapplyRateGuard() {
+        applyRateNow();
     }
 
     /**
