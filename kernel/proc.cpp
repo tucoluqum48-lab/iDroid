@@ -2087,6 +2087,11 @@ bool is_protected_daemon(const char* path) {
       "/usr/libexec/idroid-anisette",
       "/usr/libexec/idroid-nacd",
       "/usr/libexec/cameracaptured",
+      // iDroid Ultra fork: Apple ID / App Store sign-in daemons (0.12's swap-pressure
+      // idle-daemon shedding killed mobileactivationd; login then failed "unknown error").
+      "/usr/libexec/redwood_anisetted",
+      "/usr/libexec/redwood_fpdec",
+      "/usr/libexec/redwood_bio_ctl",
   };
   const std::string_view p(path);
   for (std::string_view prot : kProtectedPaths)
@@ -2114,6 +2119,10 @@ bool is_protected_daemon(const char* path) {
       "logind",               "loginwindow",         "coreaudiod",       "iconservicesd",
       "launchservicesd",      "coreservicesd",       "secinitd",         "coreauthd",
       "amfid",                "pboard",              "xpcproxy",
+      // iDroid Ultra fork: activation / Apple ID / App Store sign-in daemons.
+      "mobileactivationd",    "adid",                "ctkd",             "akd",
+      "accountsd",            "appstored",           "storekitd",        "identityservicesd",
+      "appleaccountd",        "apsd",                "authd",
   };
   for (std::string_view k : kCore)
     if (base == k) return true;
