@@ -74,6 +74,15 @@ const Identity& get() {
 
 unsigned display_scale() { return g_scale; }
 
+// iDroid Ultra: optional user-visible model spoof (iPhone14,7 -> another iPhone board).
+void spoof_model(const char* model, const char* board, const char* target_type) {
+  if (!model || !*model || strncmp(model, "iPhone", 6) != 0) return;
+  get();  // load root's identity file first, then override the reported strings
+  set(g_id.machine, sizeof g_id.machine, model);
+  if (board && *board) set(g_id.board, sizeof g_id.board, board);
+  if (target_type && *target_type) set(g_id.target_type, sizeof g_id.target_type, target_type);
+}
+
 bool configure_device_model(const char* model) {
   if (!model || !ios()) return false;
   const char* prefix = nullptr;

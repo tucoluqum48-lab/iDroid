@@ -100,6 +100,13 @@
             android:exported="false"
             android:theme="@style/Theme.Idroid"
             android:screenOrientation="portrait" />
+        <activity
+            android:name=".UltraActivity"
+            android:exported="false"
+            android:label="iDroid Ultra"
+            android:theme="@style/Theme.Idroid"
+            android:taskAffinity="dev.idroid.panel.settings"
+            android:screenOrientation="portrait" />
         <provider
             android:name=".WatchSettings"
             android:authorities="dev.idroid.panel.watchsettings"
