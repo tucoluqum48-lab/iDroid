@@ -208,7 +208,6 @@ var launchdDisabledLabels = []string{
 	// Find My Friends background location reporter: once an Apple Account is signed in,
 	// wakes via APS/IDS and repeatedly requests forced (ShouldForce=YES) account renewals
 	// from accountsd, starving interactive account operations such as Sign Out.
-	"com.apple.icloud.fmflocatord",
 	"com.apple.pipelined",
 
 	// Screen Time / Family Controls / MDM.
@@ -216,7 +215,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
 	"com.apple.ManagedSettingsAgent",
-	"com.apple.familycircled",
 	"com.apple.askpermissiond",
 	"com.apple.appmanagedfeaturesd",
 
