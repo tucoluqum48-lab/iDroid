@@ -2264,7 +2264,10 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
   const bool bg_daemon_pressure =
       hidden_long && swap_used_pct >= 25 && pct < 35 && (live_procs == 0 || live_procs > 110);
   if (fg_daemon_pressure || bg_daemon_pressure) {
-    p.shed_idle_daemons = true;
+    // iDroid Ultra fork: 0.12's swap-pressure idle-daemon shedding is too aggressive on
+    // this 16GB+ZRAM host — it killed nehelper (network), mobileactivationd (Apple ID),
+    // profiled/misagent/... Leave it off until upstream narrows the victim set.
+    p.shed_idle_daemons = false;
     p.early_appex_limit = 8;
     if (p.swap_budget < 4) p.swap_budget = 4;
   }
