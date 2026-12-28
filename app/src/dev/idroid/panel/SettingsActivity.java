@@ -966,7 +966,8 @@ public final class SettingsActivity extends Activity {
         indexSetting(R.string.settings_download_connections,
                 "download connection firmware parallel 下载 连接数 固件 并行", Page.DEVICE,
                 R.drawable.ic_ui_home_device, grey);
-        boolean bootstrapVisible = (current.ios() || current == Device.TV) && current.installed(this);
+        // iDroid Ultra fork: Irisin bootstrap / plugin injection entries removed.
+        boolean bootstrapVisible = false;
         if (bootstrapVisible) {
             java.io.File root = new java.io.File(Kernel.home(this), "root");
             DaemonClient.BootstrapInfo local = DaemonClient.readLocalBootstrap(root);

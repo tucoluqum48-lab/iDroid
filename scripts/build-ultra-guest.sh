@@ -62,10 +62,6 @@ PATCHEND
 "$S/resign_adhoc" "$OUT/libidroid_gpufix.dylib" "libidroid_gpufix.dylib"
 echo "staged $OUT/libidroid_gpufix.dylib"
 cp guest/store/idroid-inject.conf "$OUT/idroid-inject.conf"
-# iDroid Ultra fork on 0.12: Apple Account / App Store auth is now the upstream iDroid Apple
-# Auth (iAuth) plugin; the 0.10 store-dylib injections into akd/accountsd/AppStore/... fight it.
-grep -v '=/usr/libexec/libidroid_store\.dylib$' "$OUT/idroid-inject.conf" > "$OUT/idroid-inject.conf.tmp" \
-  && mv "$OUT/idroid-inject.conf.tmp" "$OUT/idroid-inject.conf"
 # Keyboard / system haptic feedback library in apps, keyboard extensions (the * rule) and SpringBoard.
 # Appended here rather than in the tracked conf: guest/ is part of the iOS-build cache key.
 cat >> "$OUT/idroid-inject.conf" <<'EOF'
