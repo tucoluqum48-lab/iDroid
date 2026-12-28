@@ -2116,7 +2116,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 orientationResyncPosted = false;
                 orientationResyncGen++;
                 readyStamp = 0;
-                firstConnectedAt = 0;
             } else if (markerStamp != 0) {
                 readyStamp = markerStamp;
             }
