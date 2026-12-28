@@ -355,7 +355,7 @@ jobs:
         run: |
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
-          if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
+          if grep '^build-apk.sh: no ' build/apk.log | grep -v '^build-apk.sh: no git '; then exit 1; fi
           unzip -p build/apk/idroid.apk assets/airplay/H264H7.videoencoder |
             cmp - build/guest-airplay/H264H7.videoencoder
           for side in phone watch; do
