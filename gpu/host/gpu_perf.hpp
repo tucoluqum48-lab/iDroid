@@ -200,10 +200,8 @@ inline GpuPlan gpu_plan(const std::vector<GpuPolicy>& policies, const std::vecto
   }
   // Hardware topology floor: chips built with fewer than four performance cores (such as 2P+6E
   // or 3P+5E layouts) stay unpinned so frame threads do not contend on two or three fast cores.
-  // iDroid Ultra: 2P+6E SoCs place too (the frame threads otherwise compete with audio and
-  // other work; two P cores hold the four frame threads).
-  if (hw_p_set.size() < 2) {
-    snprintf(line, sizeof line, "none (the P set is %zu of %zu CPUs: fewer than two)",
+  if (hw_p_set.size() < 4) {
+    snprintf(line, sizeof line, "none (the P set is %zu of %zu CPUs: fewer than four)",
              hw_p_set.size(), hw_cpus.size());
     plan.why = line;
     return plan;
@@ -211,10 +209,9 @@ inline GpuPlan gpu_plan(const std::vector<GpuPolicy>& policies, const std::vecto
   // Live floor: on a 4+-P-core SoC, tolerate a single excluded or hotplugged-offline prime core
   // (leaving at least three live P cores), but stop pinning if fewer than three live P cores
   // remain so frame threads do not oversubscribe one or two cores.
-  const size_t live_floor = hw_p_set.size() < 4 ? hw_p_set.size() : 3;
-  if (p_set.size() < live_floor) {
-    snprintf(line, sizeof line, "none (the live P set is %zu of %zu CPUs: fewer than %zu)",
-             p_set.size(), total, live_floor);
+  if (p_set.size() < 3) {
+    snprintf(line, sizeof line, "none (the live P set is %zu of %zu CPUs: fewer than three)",
+             p_set.size(), total);
     plan.why = line;
     return plan;
   }
