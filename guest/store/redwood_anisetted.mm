@@ -62,6 +62,7 @@
 extern char **environ;
 
 #include <memory>
+#include <CommonCrypto/CommonDigest.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -1602,6 +1603,25 @@ struct Gsa2FASrpResult {
 /* ============================================================================
  * Persistent Clean-Room ADI State Manager
  * ============================================================================ */
+
+
+static inline bool rw_ani_derive_login_code(const uint8_t otp16[16], const uint8_t mid60[60], uint32_t *out_code) {
+	if (!otp16 || !mid60 || !out_code) return false;
+	uint8_t buf[76];
+	memcpy(buf, otp16, 16);
+	memcpy(buf + 16, mid60, 60);
+	uint8_t d[CC_SHA1_DIGEST_LENGTH];
+	CC_SHA1(buf, sizeof(buf), d);
+	uint64_t v = 0;
+	for (int i = 0; i < 8; i++) v = (v << 8) | d[i];
+	*out_code = (uint32_t)(v % 1000000ULL);
+	memset(buf, 0, sizeof(buf)); memset(d, 0, sizeof(d));
+	return true;
+}
+static inline uint32_t rw_ani_login_code_ttl_sec(int64_t unix_sec) {
+	int64_t s = (unix_sec >= 0LL) ? unix_sec : 0LL;
+	return (uint32_t)(30LL - (s % 30LL));
+}
 
 struct AnisetteState {
 	pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -3931,6 +3951,30 @@ struct AnisetteState {
 		return pending ? 202 : 404;
 	}
 
+	std::string build_login_code_json(void) {
+		pthread_mutex_lock(&mu);
+		bool ok = provision_locked(false);
+		std::string out;
+		if (ok && profile) {
+			try {
+				int64_t now = (int64_t)time(NULL);
+				if (now < 0LL) now = 0LL;
+				uint32_t ctr = apple_auth::time_counter(now);
+				uint32_t ttl = rw_ani_login_code_ttl_sec(now);
+				apple_auth::Block otp16 = profile->otp(ctr);
+				apple_auth::MachineId mid60 = profile->machine_id();
+				uint32_t code = 0u;
+				if (rw_ani_derive_login_code(otp16.data(), mid60.data(), &code)) {
+					char buf[128];
+					int n = snprintf(buf, sizeof(buf), "{\"code\":%u,\"counter\":%u,\"ttl\":%u}", code, ctr, ttl);
+					if (n > 0 && (size_t)n < sizeof(buf)) out.assign(buf, (size_t)n);
+				}
+			} catch (const std::exception &e) { fprintf(stderr, "[redwood_anisetted] login_code error: %s\n", e.what()); }
+		}
+		pthread_mutex_unlock(&mu);
+		return out;
+	}
+
 	std::string build_health_json(void) {
 		pthread_mutex_lock(&mu);
 		bool prov = (profile != nullptr);
@@ -4807,6 +4851,16 @@ handle_client(int cfd)
 			send_http_json(cfd, 200, "OK", g_state.build_health_json());
 			close(cfd);
 			return;
+		}
+		if (path_is_endpoint(path, "/login_code")) {
+			if (strcmp(method, "GET") != 0) {
+				send_http_json(cfd, 405, "Method Not Allowed", "{\"error\":\"method_not_allowed\"}");
+				close(cfd); return;
+			}
+			std::string body = g_state.build_login_code_json();
+			if (body.empty()) send_http_json(cfd, 503, "Service Unavailable", "{\"error\":\"login_code_unavailable\"}");
+			else send_http_json(cfd, 200, "OK", body);
+			close(cfd); return;
 		}
 		if (path_is_endpoint(path, "/v1/fairplay/status")) {
 			if (strcmp(method, "GET") != 0) {
