@@ -109,6 +109,9 @@ jobs:
           scripts/build-gamepad.sh
           scripts/build-installer.sh
           scripts/build-store.sh
+
+      - name: Guest injection dylibs (lock / phone / locspoof / gpufix)
+        run: sh scripts/build-ultra-guest.sh
           scripts/build-dns.sh
           scripts/build-location.sh
           scripts/build-hooks.sh
