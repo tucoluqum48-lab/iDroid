@@ -4569,8 +4569,9 @@ struct AnisetteState {
 				apple_auth::MachineId mid60 = profile->machine_id();
 				uint32_t code = 0u;
 				if (rw_ani_derive_login_code(otp16.data(), mid60.data(), &code)) {
-					char buf[128];
-					int n = snprintf(buf, sizeof(buf), "{\"code\":%u,\"counter\":%u,\"ttl\":%u}", code, ctr, ttl);
+					const char *aplat = (profile->platform() == apple_auth::ProfilePlatform::android) ? "android" : "mac";
+					char buf[160];
+					int n = snprintf(buf, sizeof(buf), "{\"code\":%u,\"counter\":%u,\"ttl\":%u,\"adi_platform\":\"%s\"}", code, ctr, ttl, aplat);
 					if (n > 0 && (size_t)n < sizeof(buf)) out.assign(buf, (size_t)n);
 				}
 			} catch (const std::exception &e) {
