@@ -12797,6 +12797,287 @@ rw_anisette_configured_url(void)
 }
 
 static NSDictionary *
+rw_anisette_parse_loopback_url(const char *url, uint16_t *port_out, char *path_out, size_t path_cap)
+{
+	if (port_out != NULL) *port_out = 0u;
+	if (path_out != NULL && path_cap > 0u) path_out[0] = '\0';
+	if (url == NULL || port_out == NULL || path_out == NULL || path_cap < 2u) {
+		return false;
+	}
+	static const char k_http[] = "http://";
+	for (size_t i = 0u; i < 7u; i++) {
+		if (url[i] == '\0' || rw_dd_ascii_tolower((unsigned char)url[i]) != (unsigned char)k_http[i]) {
+			return false;
+		}
+	}
+	const char *p = url + 7;
+	static const char k_ip[] = "127.0.0.1:";
+	static const char k_lh[] = "localhost:";
+	bool matched = false;
+	if (strncmp(p, k_ip, 10u) == 0) {
+		p += 10;
+		matched = true;
+	} else {
+		bool eq = true;
+		for (size_t i = 0u; i < 10u; i++) {
+			if (p[i] == '\0' || rw_dd_ascii_tolower((unsigned char)p[i]) != (unsigned char)k_lh[i]) {
+				eq = false;
+				break;
+			}
+		}
+		if (eq) {
+			p += 10;
+			matched = true;
+		}
+	}
+	if (!matched) {
+		return false;
+	}
+	uint32_t port = 0u;
+	size_t pdig = 0u;
+	while (*p >= '0' && *p <= '9') {
+		if (pdig >= 5u) {
+			return false;
+		}
+		port = port * 10u + (uint32_t)(*p - '0');
+		pdig++;
+		p++;
+	}
+	if (pdig == 0u || port == 0u || port > 65535u) {
+		return false;
+	}
+	if (*p == '\0') {
+		*port_out = (uint16_t)port;
+		path_out[0] = '/';
+		path_out[1] = '\0';
+		return true;
+	}
+	if (*p != '/') {
+		return false;
+	}
+	size_t plen = 0u;
+	while (p[plen] != '\0') {
+		unsigned char c = (unsigned char)p[plen];
+		if (c <= 0x20u || c >= 0x7fu || c == '#' || c == '\\' || plen + 1u >= path_cap) {
+			return false;
+		}
+		path_out[plen] = (char)c;
+		plen++;
+	}
+	path_out[plen] = '\0';
+	*port_out = (uint16_t)port;
+	return true;
+}
+
+rw_posix_loopback_http(const char *method, const char *url_cstr, const char *content_type,
+    NSData *reqBody, int64_t timeout_sec, size_t max_body, long *status_out)
+{
+	if (status_out != NULL) {
+		*status_out = 0L;
+	}
+	if (method == NULL || url_cstr == NULL || timeout_sec <= 0 ||
+	    max_body == 0u || max_body > (4u * 1024u * 1024u)) {
+		return nil;
+	}
+	uint16_t port = 0u;
+	char path_buf[512];
+	if (!rw_anisette_parse_loopback_url(url_cstr, &port, path_buf, sizeof(path_buf))) {
+		return nil;
+	}
+	int64_t eff_timeout = rw_sync_effective_timeout_sec(timeout_sec, pthread_main_np() != 0);
+	if (eff_timeout <= 0LL) {
+		return nil;
+	}
+	int64_t deadline_ms = rw_monotonic_ms() + eff_timeout * 1000LL;
+
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		return nil;
+	}
+	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+	int one = 1;
+	(void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+	int fl = fcntl(fd, F_GETFL, 0);
+	if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) {
+		close(fd);
+		return nil;
+	}
+
+	struct sockaddr_in addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_len = sizeof(addr);
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(port);
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+	int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+	if (rc != 0) {
+		if (errno != EINPROGRESS) {
+			close(fd);
+			return nil;
+		}
+		for (;;) {
+			int64_t rem = deadline_ms - rw_monotonic_ms();
+			if (rem <= 0LL) {
+				close(fd);
+				return nil;
+			}
+			int pms = (rem > 2000LL) ? 2000 : (int)rem;
+			struct pollfd pfd;
+			pfd.fd = fd;
+			pfd.events = POLLOUT;
+			pfd.revents = 0;
+			int pr = poll(&pfd, 1, pms);
+			if (pr < 0 && errno == EINTR) {
+				continue;
+			}
+			if (pr <= 0) {
+				close(fd);
+				return nil;
+			}
+			int so_err = 0;
+			socklen_t so_len = sizeof(so_err);
+			if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 || so_err != 0) {
+				close(fd);
+				return nil;
+			}
+			break;
+		}
+	}
+
+	char hdr[1024];
+	int hlen = 0;
+	unsigned long blen_req = (reqBody != nil) ? (unsigned long)reqBody.length : 0UL;
+	if (content_type != NULL && content_type[0] != '\0' && blen_req > 0UL) {
+		hlen = snprintf(hdr, sizeof(hdr),
+		    "%s %s HTTP/1.1\r\n"
+		    "Host: 127.0.0.1:%u\r\n"
+		    "User-Agent: RedwoodAnisette/1.0\r\n"
+		    "Accept: application/json\r\n"
+		    "Content-Type: %s\r\n"
+		    "Content-Length: %lu\r\n"
+		    "Connection: close\r\n\r\n",
+		    method, path_buf, (unsigned)port, content_type, blen_req);
+	} else if (blen_req > 0UL) {
+		hlen = snprintf(hdr, sizeof(hdr),
+		    "%s %s HTTP/1.1\r\n"
+		    "Host: 127.0.0.1:%u\r\n"
+		    "User-Agent: RedwoodAnisette/1.0\r\n"
+		    "Accept: application/json\r\n"
+		    "Content-Length: %lu\r\n"
+		    "Connection: close\r\n\r\n",
+		    method, path_buf, (unsigned)port, blen_req);
+	} else {
+		hlen = snprintf(hdr, sizeof(hdr),
+		    "%s %s HTTP/1.1\r\n"
+		    "Host: 127.0.0.1:%u\r\n"
+		    "User-Agent: RedwoodAnisette/1.0\r\n"
+		    "Accept: application/json\r\n"
+		    "Connection: close\r\n\r\n",
+		    method, path_buf, (unsigned)port);
+	}
+	if (hlen <= 0 || (size_t)hlen >= sizeof(hdr)) {
+		close(fd);
+		return nil;
+	}
+
+	const uint8_t *parts[2] = { (const uint8_t *)hdr, (blen_req > 0UL) ? (const uint8_t *)reqBody.bytes : NULL };
+	size_t plens[2] = { (size_t)hlen, (size_t)blen_req };
+	for (int pi = 0; pi < 2; pi++) {
+		size_t sent = 0u;
+		while (sent < plens[pi]) {
+			ssize_t nw = send(fd, parts[pi] + sent, plens[pi] - sent, 0);
+			if (nw > 0) {
+				sent += (size_t)nw;
+				continue;
+			}
+			if (nw < 0 && errno == EINTR) {
+				continue;
+			}
+			if (nw < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+				int64_t rem = deadline_ms - rw_monotonic_ms();
+				if (rem <= 0LL) {
+					close(fd);
+					return nil;
+				}
+				struct pollfd pfd;
+				pfd.fd = fd;
+				pfd.events = POLLOUT;
+				pfd.revents = 0;
+				int pr = poll(&pfd, 1, (rem > 1000LL) ? 1000 : (int)rem);
+				if (pr < 0 && errno == EINTR) {
+					continue;
+				}
+				if (pr <= 0) {
+					close(fd);
+					return nil;
+				}
+				continue;
+			}
+			close(fd);
+			return nil;
+		}
+	}
+
+	size_t max_raw = max_body + 8192u;
+	NSMutableData *raw = [NSMutableData dataWithCapacity:1024];
+	uint8_t rbuf[2048];
+	bool eof_ok = false;
+	for (;;) {
+		ssize_t nr = recv(fd, rbuf, sizeof(rbuf), 0);
+		if (nr > 0) {
+			if (raw.length + (size_t)nr > max_raw) {
+				close(fd);
+				return nil;
+			}
+			[raw appendBytes:rbuf length:(size_t)nr];
+			continue;
+		}
+		if (nr == 0) {
+			eof_ok = true;
+			break;
+		}
+		if (errno == EINTR) {
+			continue;
+		}
+		if (errno == EAGAIN || errno == EWOULDBLOCK) {
+			int64_t rem = deadline_ms - rw_monotonic_ms();
+			if (rem <= 0LL) {
+				break;
+			}
+			struct pollfd pfd;
+			pfd.fd = fd;
+			pfd.events = POLLIN;
+			pfd.revents = 0;
+			int pr = poll(&pfd, 1, (rem > 1000LL) ? 1000 : (int)rem);
+			if (pr < 0 && errno == EINTR) {
+				continue;
+			}
+			if (pr <= 0) {
+				break;
+			}
+			continue;
+		}
+		break;
+	}
+	close(fd);
+	if (!eof_ok || raw.length < 16u) {
+		return nil;
+	}
+	long st = 0L;
+	size_t boff = 0u, blen = 0u;
+	if (!rw_http1_parse_response((const uint8_t *)raw.bytes, (size_t)raw.length, &st, &boff, &blen)) {
+		return nil;
+	}
+	if (status_out != NULL) {
+		*status_out = st;
+	}
+	if (blen == 0u || blen > max_body) {
+		return nil;
+	}
+	return [NSData dataWithBytes:(const uint8_t *)raw.bytes + boff length:blen];
+}
+
 rw_fetch_anisette_headers_ex(bool include_gsa_meta)
 {
 	if (t_in_anisette_fetch > 0 || rw_cb_is_open(&g_ani_cb_mu, &g_ani_cb)) {
@@ -12822,7 +13103,13 @@ rw_fetch_anisette_headers_ex(bool include_gsa_meta)
 	NSData *respData = nil;
 	for (int attempt = 0; ; attempt++) {
 		status = 0;
-		respData = rw_sync_http_request(rw_sapd_session(), req, 18, 65536u, &status, NULL);
+		if (is_loopback && req.HTTPMethod.length > 0) {
+			respData = rw_posix_loopback_http(req.HTTPMethod.UTF8String, urlStr.UTF8String,
+			                                  req.HTTPBody.length > 0 ? "application/json" : NULL,
+			                                  req.HTTPBody, 18, 65536u, &status);
+		} else {
+			respData = rw_sync_http_request(rw_sapd_session(), req, 18, 65536u, &status, NULL);
+		}
 		if (!rw_anisette_should_retry_connect(is_loopback, status, attempt)) {
 			break;
 		}
@@ -14094,7 +14381,13 @@ rw_fetch_store_amd_ex(NSString *__autoreleasing *storeGuidOut)
 	NSData *respData = nil;
 	for (int attempt = 0; ; attempt++) {
 		status = 0;
-		respData = rw_sync_http_request(rw_sapd_session(), req, 18, 65536u, &status, NULL);
+		if (is_loopback && req.HTTPMethod.length > 0) {
+			respData = rw_posix_loopback_http(req.HTTPMethod.UTF8String, urlStr.UTF8String,
+			                                  req.HTTPBody.length > 0 ? "application/json" : NULL,
+			                                  req.HTTPBody, 18, 65536u, &status);
+		} else {
+			respData = rw_sync_http_request(rw_sapd_session(), req, 18, 65536u, &status, NULL);
+		}
 		if (!rw_anisette_should_retry_connect(is_loopback, status, attempt)) {
 			break;
 		}
