@@ -572,7 +572,7 @@ func validBinaryPlist(path string) bool {
 // A pruned cache may contain only our jobs. It is not a firmware source.
 func hasNativeJobs(jobs map[string]any) bool {
 	for key, raw := range jobs {
-		if _, ok := raw.(map[string]any); ok && !strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") {
+		if _, ok := raw.(map[string]any); ok && !strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") && key != anisettedJobKey {
 			return true
 		}
 	}
@@ -896,6 +896,19 @@ func daemonJob(takeDnssd bool) map[string]any {
 	return job
 }
 
+// iDroid Ultra fork: the anisetted daemon (Apple ID) run as its own job.
+const anisettedJobKey = "/System/Library/LaunchDaemons/com.redwood.anisetted.plist"
+
+func anisettedJob() map[string]any {
+	return map[string]any{
+		"Label":            "com.redwood.anisetted",
+		"ProgramArguments": []any{"/usr/libexec/redwood_anisetted"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        true,
+	}
+}
+
 func installerJob() map[string]any {
 	return map[string]any{
 		"Label":            "dev.idroid.installd",
@@ -1000,6 +1013,18 @@ func ensureOwnJobs(root string) error {
 // four legacy daemons (installd, dns, location, cellular) and takes over
 // com.apple.dnssd.service from mDNSResponder. Says whether anything changed.
 func ownJobs(root string, lds map[string]any) bool {
+	// iDroid Ultra fork: install the anisetted job whenever its binary is present.
+	if _, anisetteErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted")); anisetteErr == nil {
+		job := anisettedJob()
+		if !reflect.DeepEqual(lds[anisettedJobKey], job) {
+			changed = true
+		}
+		lds[anisettedJobKey] = job
+	} else if os.IsNotExist(anisetteErr) && lds[anisettedJobKey] != nil {
+		delete(lds, anisettedJobKey)
+		changed = true
+	}
+
 	changed := false
 	mdns, _ := lds[mdnsJobKey].(map[string]any)
 	services, _ := mdns["MachServices"].(map[string]any)
