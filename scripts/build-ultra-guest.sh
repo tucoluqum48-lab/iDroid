@@ -42,7 +42,7 @@ cp prebuilt/libidroid_phone.dylib "$OUT/libidroid_phone.dylib"   # + FFCALL01/FF
 build_one photo ""
 build_one locspoof "-Wl,-undefined,dynamic_lookup"
 cp prebuilt/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 1.1.0 prebuilt (arm64e, ad-hoc signed)
-cp prebuilt/libidroid_store.dylib "$OUT/libidroid_store.dylib"     # fork store + AMS biometrics diagnostic dump (Linux cross-build)
+if [ ! -f build/guest-store/libidroid_store.dylib ]; then cp prebuilt/libidroid_store.dylib "$OUT/libidroid_store.dylib"; fi     # fork store + AMS biometrics diagnostic dump (Linux cross-build)
 # Ultra: QQ / QQ camera crash: -[RgfxTexture canGenerateMipmapLevels] is missing from the kept
 # reims-graphics Metal bundle. Add it at runtime with the objc runtime when the bundle loads.
 "$CLANG" -target arm64-apple-ios16.0 -O2 -dynamiclib -nostdlib -fuse-ld=lld \
