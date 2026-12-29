@@ -5431,6 +5431,29 @@ path_is_endpoint(const char *path, const char *ep)
 	return strncmp(path, ep, n) == 0 && (path[n] == '\0' || path[n] == '?');
 }
 
+static volatile int32_t g_async_workers = 0;
+#define RW_ANI_MAX_ASYNC_WORKERS 8
+
+static bool
+rw_try_acquire_async_worker(void)
+{
+	int32_t cur = __atomic_load_n(&g_async_workers, __ATOMIC_ACQUIRE);
+	while (cur < RW_ANI_MAX_ASYNC_WORKERS) {
+		if (__atomic_compare_exchange_n(&g_async_workers, &cur, cur + 1,
+		        false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+rw_release_async_worker(void)
+{
+	__atomic_sub_fetch(&g_async_workers, 1, __ATOMIC_ACQ_REL);
+}
+
+
 static void
 handle_client(int cfd)
 {
@@ -5455,6 +5478,52 @@ handle_client(int cfd)
 
 		if (strcmp(path, "/health") == 0) {
 			send_http_json(cfd, 200, "OK", g_state.build_health_json());
+			close(cfd);
+			return;
+		}
+
+		if (path_is_endpoint(path, "/v1/fairplay/auto_enroll")) {
+			if (strcmp(method, "POST") != 0) {
+				send_http_json(cfd, 405, "Method Not Allowed", "{\"error\":\"method_not_allowed\"}");
+				close(cfd);
+				return;
+			}
+			if (!rw_try_acquire_async_worker()) {
+				send_http_json(cfd, 503, "Service Unavailable", "{\"error\":\"busy\"}");
+				close(cfd);
+				return;
+			}
+			struct FpEnrollJob {
+				int fd;
+				std::vector<uint8_t> body;
+			};
+			FpEnrollJob *job = new (std::nothrow) FpEnrollJob{ cfd, std::move(req_body) };
+			if (job != NULL) {
+				pthread_t th;
+				if (pthread_create(&th, NULL, [](void *arg) -> void * {
+					@autoreleasepool {
+						FpEnrollJob *j = (FpEnrollJob *)arg;
+						struct timeval etv = { 30, 0 };
+						(void)setsockopt(j->fd, SOL_SOCKET, SO_SNDTIMEO, &etv, sizeof(etv));
+						std::string resp;
+						int st = g_fpenroll.enroll_sync(j->body, resp);
+						if (!j->body.empty()) {
+							rw_fp_enroll::secure_zero(j->body.data(), j->body.size());
+						}
+						send_http_json(j->fd, st, http_reason(st), resp);
+						close(j->fd);
+						delete j;
+					}
+					rw_release_async_worker();
+					return NULL;
+				}, job) == 0) {
+					pthread_detach(th);
+					return;
+				}
+				delete job;
+			}
+			rw_release_async_worker();
+			send_http_json(cfd, 503, "Service Unavailable", "{\"error\":\"worker_spawn_failed\"}");
 			close(cfd);
 			return;
 		}
