@@ -946,7 +946,7 @@ func cellularJob() map[string]any {
 }
 
 // Bump whenever daemonJob, installerJob, locationJob, cellularJob, or the DNS job definition changes.
-const ownJobsStampVersion = "own-v5"
+const ownJobsStampVersion = "own-v6"
 
 func ownJobsStamp(root string, st os.FileInfo) string {
 	_, daemonErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-daemon"))
