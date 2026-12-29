@@ -2191,6 +2191,9 @@ bool is_protected_daemon(const char* path) {
       "/usr/libexec/idroid-anisette",
       "/usr/libexec/idroid-nacd",
       "/usr/libexec/cameracaptured",
+      "/usr/libexec/redwood_anisetted",
+      "/usr/libexec/redwood_fpdec",
+      "/usr/libexec/redwood_bio_ctl",
   };
   const std::string_view p(path);
   for (std::string_view prot : kProtectedPaths)
