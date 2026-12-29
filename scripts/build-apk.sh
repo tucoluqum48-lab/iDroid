@@ -244,7 +244,16 @@ for daemon in build/guest-daemon/idroid-daemon \
               build/camera/idroid-camera-zoom.dylib \
               build/guest-installer/idroid-map-snapshot.dylib build/guest-installer/idroid-sensors.dylib \
               build/guest-installer/idroid-airdrop.dylib \
-              build/guest-installer/idroid-status-bar.dylib; do
+              build/guest-installer/idroid-status-bar.dylib \
+              build/guest-store/redwood_anisetted build/guest-store/redwood_fpdec \
+              build/guest-store/redwood_bio_ctl build/guest-store/libidroid_store.dylib \
+              build/guest-store/redwood_nacd \
+              build/assets/daemons/libidroid_lock.dylib \
+              build/assets/daemons/libidroid_phone.dylib \
+              build/assets/daemons/libidroid_photo.dylib \
+              build/assets/daemons/libidroid_locspoof.dylib \
+              build/assets/daemons/libidroid_haptic.dylib \
+              build/assets/daemons/libidroid_gpufix.dylib; do
   if [ -f "$daemon" ]; then
     cp "$daemon" "$O/assets/daemons/"
   else
