@@ -4635,6 +4635,25 @@ struct FairPlayAutoDecrypt {
 
 static FairPlayAutoDecrypt g_fpdec;
 
+rw_fp_enroll_user_id_from_dsid(uint64_t dsid)
+{
+	return (uint32_t)(dsid & 0xffffffffULL);
+}
+rw_fp_enroll_selector_matches_user(const char *selector, uint32_t user_id)
+{
+	if (selector == NULL || user_id == 0u) return false;
+	char pfx[9];
+	snprintf(pfx, sizeof(pfx), "%08x", user_id);
+	for (size_t i = 0u; i < 8u; i++) {
+		unsigned char a = (unsigned char)selector[i];
+		unsigned char b = (unsigned char)pfx[i];
+		if (a == '\0') return false;
+		if (a >= 'A' && a <= 'F') a = (unsigned char)(a - 'A' + 'a');
+		if (a != b) return false;
+	}
+	return selector[8] == ':' || selector[8] == '_';
+}
+
 struct FairPlayAutoEnroll {
 	pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 	std::vector<uint64_t> limit_reached_dsids;
