@@ -14510,7 +14510,7 @@ rw_fetch_store_amd_ex(NSString *__autoreleasing *storeGuidOut)
 	for (int attempt = 0; ; attempt++) {
 		status = 0;
 		if (is_loopback && req.HTTPMethod.length > 0) {
-			respData = rw_posix_loopback_http(req.HTTPMethod.UTF8String, urlStr.UTF8String,
+			respData = rw_posix_loopback_http(req.HTTPMethod.UTF8String, url.absoluteString.UTF8String,
 			                                  req.HTTPBody.length > 0 ? "application/json" : NULL,
 			                                  req.HTTPBody, 18, 65536u, &status);
 		} else {
