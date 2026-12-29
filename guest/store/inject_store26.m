@@ -12796,7 +12796,132 @@ rw_anisette_configured_url(void)
 	return [NSString stringWithUTF8String:clean];
 }
 
-static NSDictionary *
+static inline __attribute__((unused)) bool
+rw_http1_parse_response(const uint8_t *buf, size_t len, long *status_out,
+    size_t *body_off_out, size_t *body_len_out)
+{
+	if (status_out != NULL) *status_out = 0L;
+	if (body_off_out != NULL) *body_off_out = 0u;
+	if (body_len_out != NULL) *body_len_out = 0u;
+	if (buf == NULL || len < 16u) {
+		return false;
+	}
+	size_t hdr_end = 0u;
+	for (size_t i = 0u; i + 3u < len; i++) {
+		if (buf[i] == '\r' && buf[i + 1u] == '\n' &&
+		    buf[i + 2u] == '\r' && buf[i + 3u] == '\n') {
+			hdr_end = i + 4u;
+			break;
+		}
+	}
+	if (hdr_end < 16u) {
+		return false;
+	}
+	/* Parse HTTP/1.0 or HTTP/1.1 status line */
+	if (memcmp(buf, "HTTP/1.", 7u) != 0 || (buf[7] != '0' && buf[7] != '1') || buf[8] != ' ') {
+		return false;
+	}
+	size_t i = 9u;
+	while (i < hdr_end && buf[i] == ' ') i++;
+	if (i + 3u > hdr_end) {
+		return false;
+	}
+	long code = 0L;
+	for (size_t k = 0u; k < 3u; k++) {
+		uint8_t c = buf[i + k];
+		if (c < '0' || c > '9') {
+			return false;
+		}
+		code = code * 10L + (long)(c - '0');
+	}
+	if (code < 100L || code > 599L) {
+		return false;
+	}
+	if (i + 3u < hdr_end && buf[i + 3u] != ' ' && buf[i + 3u] != '\r' && buf[i + 3u] != '\n') {
+		return false;
+	}
+
+	/* Scan header lines for Content-Length and reject Transfer-Encoding */
+	bool has_cl = false;
+	size_t cl_val = 0u;
+	size_t pos = 0u;
+	while (pos + 1u < hdr_end && !(buf[pos] == '\r' && buf[pos + 1u] == '\n')) {
+		pos++;
+	}
+	if (pos + 2u > hdr_end) {
+		return false;
+	}
+	pos += 2u;
+	while (pos < hdr_end) {
+		size_t ls = pos;
+		while (pos + 1u < hdr_end && !(buf[pos] == '\r' && buf[pos + 1u] == '\n')) {
+			pos++;
+		}
+		size_t llen = pos - ls;
+		if (pos + 2u <= hdr_end) pos += 2u;
+		else break;
+		if (llen == 0u) break;
+
+		if (llen >= 18u) {
+			static const char k_te[] = "transfer-encoding:";
+			bool is_te = true;
+			for (size_t k = 0u; k < 18u; k++) {
+				if (rw_dd_ascii_tolower(buf[ls + k]) != (unsigned char)k_te[k]) {
+					is_te = false;
+					break;
+				}
+			}
+			if (is_te) {
+				return false;
+			}
+		}
+		if (llen >= 15u) {
+			static const char k_cl[] = "content-length:";
+			bool is_cl = true;
+			for (size_t k = 0u; k < 15u; k++) {
+				if (rw_dd_ascii_tolower(buf[ls + k]) != (unsigned char)k_cl[k]) {
+					is_cl = false;
+					break;
+				}
+			}
+			if (is_cl) {
+				size_t vp = ls + 15u;
+				size_t ve = ls + llen;
+				while (vp < ve && (buf[vp] == ' ' || buf[vp] == '\t')) vp++;
+				while (ve > vp && (buf[ve - 1u] == ' ' || buf[ve - 1u] == '\t')) ve--;
+				if (vp == ve) {
+					return false;
+				}
+				uint64_t val = 0ULL;
+				for (size_t k = vp; k < ve; k++) {
+					if (buf[k] < '0' || buf[k] > '9') {
+						return false;
+					}
+					uint64_t d = (uint64_t)(buf[k] - '0');
+					if (val > (UINT64_MAX - d) / 10ULL) {
+						return false;
+					}
+					val = val * 10ULL + d;
+				}
+				if (val > (uint64_t)(len - hdr_end)) {
+					return false;
+				}
+				if (has_cl && cl_val != (size_t)val) {
+					return false;
+				}
+				has_cl = true;
+				cl_val = (size_t)val;
+			}
+		}
+	}
+	size_t rem = len - hdr_end;
+	size_t blen = has_cl ? cl_val : rem;
+	if (status_out != NULL) *status_out = code;
+	if (body_off_out != NULL) *body_off_out = hdr_end;
+	if (body_len_out != NULL) *body_len_out = blen;
+	return true;
+}
+
 static inline __attribute__((unused)) bool
 rw_anisette_parse_loopback_url(const char *url, uint16_t *port_out, char *path_out, size_t path_cap)
 {
@@ -13080,6 +13205,7 @@ rw_posix_loopback_http(const char *method, const char *url_cstr, const char *con
 	return [NSData dataWithBytes:(const uint8_t *)raw.bytes + boff length:blen];
 }
 
+static NSDictionary *
 rw_fetch_anisette_headers_ex(bool include_gsa_meta)
 {
 	if (t_in_anisette_fetch > 0 || rw_cb_is_open(&g_ani_cb_mu, &g_ani_cb)) {
