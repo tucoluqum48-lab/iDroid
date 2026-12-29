@@ -11,7 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 APPLE_AUTH_URL="https://github.com/apple-auth/apple-auth.git"
-APPLE_AUTH_REV="98c862f7bebc8283a9b87f1578e703f0765dc81d"
+APPLE_AUTH_REV="e8d4002c6eb51944d5aa05b0f45d035205939e0b"
 MBEDTLS_URL="https://github.com/Mbed-TLS/mbedtls.git"
 MBEDTLS_REV="107ea89daaefb9867ea9121002fbbdf926780e98"
 
