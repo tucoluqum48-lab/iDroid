@@ -5892,6 +5892,7 @@ main(int argc, char **argv)
 	fprintf(stderr, "[redwood_anisetted] listening on 127.0.0.1:%u state_dir=%s (apple-auth %s)\n",
 	    (unsigned)port, g_state.state_dir.c_str(), apple_auth::version());
 
+	g_fpenroll.load_state();
 	g_fpdec.start();
 
 	while (!g_stop) {
