@@ -12797,6 +12797,7 @@ rw_anisette_configured_url(void)
 }
 
 static NSDictionary *
+static inline __attribute__((unused)) bool
 rw_anisette_parse_loopback_url(const char *url, uint16_t *port_out, char *path_out, size_t path_cap)
 {
 	if (port_out != NULL) *port_out = 0u;
@@ -12869,6 +12870,7 @@ rw_anisette_parse_loopback_url(const char *url, uint16_t *port_out, char *path_o
 	return true;
 }
 
+static NSData *
 rw_posix_loopback_http(const char *method, const char *url_cstr, const char *content_type,
     NSData *reqBody, int64_t timeout_sec, size_t max_body, long *status_out)
 {
