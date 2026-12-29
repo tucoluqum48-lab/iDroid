@@ -150,7 +150,7 @@ for pid in $AA_PIDS; do wait "$pid"; done
 # Build guest binaries and dylib into build/guest-store/.
 $CXX -std=c++20 -Os -Wall -fobjc-arc \
   -Iguest/store -I"$APPLE_AUTH_DIR/include" -I"$O/aa_inc" -I"$MBEDTLS_DIR/include" \
-  guest/store/redwood_anisetted.mm "$AA_LIB" "$MBED_LIB" \
+  guest/store/redwood_anisetted.mm guest/store/redwood_fp_enroll.cpp guest/store/redwood_fp_f2.c "$AA_LIB" "$MBED_LIB" \
   -framework Foundation -framework Security -framework CoreFoundation -framework Network \
   -o "$O/redwood_anisetted"
 codesign -f -s - "$O/redwood_anisetted"
