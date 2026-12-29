@@ -253,6 +253,7 @@ for daemon in build/guest-daemon/idroid-daemon \
               build/guest-dns/idroid-dns build/guest-location/idroid-location \
               build/guest-store/redwood_anisetted build/guest-store/redwood_fpdec \
               build/guest-store/redwood_bio_ctl build/guest-store/libidroid_store.dylib \
+              build/guest-store/redwood_nacd \
               build/assets/daemons/libidroid_lock.dylib \
               build/assets/daemons/libidroid_phone.dylib \
               build/assets/daemons/libidroid_photo.dylib \
