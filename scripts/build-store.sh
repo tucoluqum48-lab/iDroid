@@ -207,7 +207,7 @@ if [ ! -s "$O/libunicorn_arm64.a" ]; then
     -DCMAKE_CXX_FLAGS="-target arm64-apple-ios26.0 -O2" \
     -DUNICORN_ARCH=aarch64 -DBUILD_SHARED_LIBS=OFF \
     -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
-  cmake --build "$OBJ/unicorn-build" --target unicorn-static -j "$JOBS"
+  cmake --build "$OBJ/unicorn-build" --target unicorn -j "$JOBS"
   cp -f "$OBJ/unicorn-build/libunicorn.a" "$O/libunicorn_arm64.a"
 fi
 
