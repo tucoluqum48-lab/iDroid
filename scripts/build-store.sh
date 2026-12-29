@@ -208,7 +208,7 @@ if [ ! -s "$O/libunicorn_arm64.a" ]; then
     -DUNICORN_ARCH=aarch64 -DBUILD_SHARED_LIBS=OFF \
     -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
   cmake --build "$OBJ/unicorn-build" --target unicorn -j "$JOBS"
-  cp -f "$OBJ/unicorn-build/libunicorn.a" "$O/libunicorn_arm64.a"
+  if [ -f "$OBJ/unicorn-build/libunicorn.a" ]; then cp -f "$OBJ/unicorn-build/libunicorn.a" "$O/libunicorn_arm64.a"; else cp -f "$OBJ/unicorn-build/libunicorn-static.a" "$O/libunicorn_arm64.a"; fi
 fi
 
 IOSSTORE_CPP="$IOSSTORE_DIR/app/src/main/cpp"
