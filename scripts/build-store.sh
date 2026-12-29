@@ -175,5 +175,73 @@ $CC -dynamiclib -Wl,-not_for_dyld_shared_cache -Wl,-install_name,/usr/libexec/li
   -o "$O/libidroid_store.dylib"
 codesign -f -s - "$O/libidroid_store.dylib"
 
+# ---- zero-VM NAC daemon (redwood_nacd): libunicorn_arm64.a + libipa_nac_ios.a ----
+UNICORN_SHA="d568885d64c89db5b9a722f0c1bef05aa92f84ca"
+IOSSTORE_SHA="9883225cbacb7af257477d009eaa2ef1dda2abba"
+UNICORN_DIR="$SRC_ROOT/unicorn"
+IOSSTORE_DIR="$SRC_ROOT/iOSStore"
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+sync_repo "$UNICORN_DIR" "https://github.com/unicorn-engine/unicorn.git" "$UNICORN_SHA"
+sync_repo "$IOSSTORE_DIR" "https://github.com/WindySha/iOSStore.git" "$IOSSTORE_SHA"
+
+python3 - "$UNICORN_DIR" <<'PYWX'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]) / "qemu/accel/tcg/translate-all.c"
+if p.exists():
+    t = p.read_text(encoding="utf-8")
+    if "RW_IOS_STRICT_WX_PATCHED" not in t:
+        t = t.replace("PROT_READ | PROT_WRITE | PROT_EXEC",
+                      "PROT_READ | PROT_WRITE /* RW_IOS_STRICT_WX_PATCHED */")
+        p.write_text(t, encoding="utf-8")
+PYWX
+
+if [ ! -s "$O/libunicorn_arm64.a" ]; then
+  cmake -S "$UNICORN_DIR" -B "$OBJ/unicorn-build" -G Ninja \
+    -DCMAKE_SYSTEM_NAME=Darwin \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_SYSROOT="$SDK_PATH" \
+    -DCMAKE_C_COMPILER="$(xcrun --sdk iphoneos -f clang)" \
+    -DCMAKE_CXX_COMPILER="$(xcrun --sdk iphoneos -f clang++)" \
+    -DCMAKE_C_FLAGS="-target arm64-apple-ios26.0 -O2" \
+    -DCMAKE_CXX_FLAGS="-target arm64-apple-ios26.0 -O2" \
+    -DUNICORN_ARCH=aarch64 -DBUILD_SHARED_LIBS=OFF \
+    -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
+  cmake --build "$OBJ/unicorn-build" --target unicorn -j "$JOBS"
+  if [ -f "$OBJ/unicorn-build/libunicorn.a" ]; then cp -f "$OBJ/unicorn-build/libunicorn.a" "$O/libunicorn_arm64.a"; else cp -f "$OBJ/unicorn-build/libunicorn-static.a" "$O/libunicorn_arm64.a"; fi
+fi
+
+IOSSTORE_CPP="$IOSSTORE_DIR/app/src/main/cpp"
+mkdir -p "$OBJ/ipa_nac"
+NAC_OBJS=""
+for rel in \
+  assets/apfs.cpp assets/decmpfs.cpp assets/dyld_cache.cpp assets/dyld_export.cpp \
+  assets/lzbitmap.cpp assets/lzfse.cpp assets/sap_aea.cpp assets/sap_archive.cpp \
+  assets/sap_remote.cpp assets/sap_system_os.cpp \
+  core/bytes.cpp core/compress.cpp core/crypto.cpp core/crypto_aes.cpp \
+  core/crypto_p256.cpp core/crypto_rsa.cpp core/der.cpp core/error.cpp \
+  core/fmt.cpp core/fs.cpp core/http.cpp core/io.cpp core/json.cpp \
+  core/log.cpp core/operation.cpp core/strings.cpp core/timeutil.cpp \
+  core/url.cpp core/zip.cpp \
+  emu/unicorn_engine.cpp \
+  sap/arm64_compat.cpp sap/machfixups.cpp sap/machimage.cpp \
+  sap/sap_images.cpp sap/sap_machine.cpp sap/sap_prelinked.cpp \
+  sap/sap_shims.cpp sap/sap_util.cpp ; do
+  obj="$OBJ/ipa_nac/$(echo "$rel" | tr '/.' '__').o"
+  NAC_OBJS="$NAC_OBJS $obj"
+  $CXX -target arm64-apple-ios26.0 -isysroot "$SDK_PATH" -std=c++20 -O2 \
+    -I"$IOSSTORE_CPP" -isystem "$UNICORN_DIR/include" \
+    -c "$IOSSTORE_CPP/$rel" -o "$obj"
+done
+rm -f "$O/libipa_nac_ios.a"
+"$AR" rcs "$O/libipa_nac_ios.a" $NAC_OBJS
+
+xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=27.0 \
+  -std=c++20 -Os -Wall -fobjc-arc -Iguest/store -I"$UNICORN_DIR/include" -I"$IOSSTORE_CPP" \
+  guest/store/redwood_nacd.mm "$O/libipa_nac_ios.a" "$O/libunicorn_arm64.a" \
+  -framework Foundation -framework Security -framework CoreFoundation \
+  -o "$O/redwood_nacd"
+codesign -f -s - "$O/redwood_nacd"
+
+
 cp guest/store/idroid-inject.conf "$O/idroid-inject.conf"
 ls -l "$O/redwood_anisetted" "$O/redwood_fpdec" "$O/redwood_bio_ctl" "$O/libidroid_store.dylib" "$O/idroid-inject.conf"
