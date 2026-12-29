@@ -14630,7 +14630,14 @@ rw_anisette_loopback_req(NSString *method, NSString *pathSuffix, NSString *conte
 	}
 
 	long respStatus = 0;
-	NSData *respData = rw_sync_http_request(rw_sapd_session(), req, 18, 65536u, &respStatus, NULL);
+	NSData *respData = nil;
+	if (req.URL != nil && rw_anisette_is_loopback_url(req.URL.absoluteString.UTF8String) && req.HTTPMethod.length > 0) {
+		respData = rw_posix_loopback_http(req.HTTPMethod.UTF8String, req.URL.absoluteString.UTF8String,
+		                                  req.HTTPBody.length > 0 ? "application/json" : NULL,
+		                                  req.HTTPBody, 18, 65536u, &respStatus);
+	} else {
+		respData = rw_sync_http_request(rw_sapd_session(), req, 18, 65536u, &respStatus, NULL);
+	}
 	t_in_anisette_fetch--;
 
 	if (respStatus == 0 || respStatus == 503) {
@@ -15010,7 +15017,14 @@ rw_fetch_local_kbsync_for_hw(uint64_t dsid, NSString *explicitHw, bool force_sto
 	[req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 
 	long status = 0;
-	NSData *respData = rw_sync_http_request(rw_sapd_session(), req, 4, 16384u, &status, NULL);
+	NSData *respData = nil;
+	if (req.URL != nil && rw_anisette_is_loopback_url(req.URL.absoluteString.UTF8String) && req.HTTPMethod.length > 0) {
+		respData = rw_posix_loopback_http(req.HTTPMethod.UTF8String, req.URL.absoluteString.UTF8String,
+		                                  req.HTTPBody.length > 0 ? "application/json" : NULL,
+		                                  req.HTTPBody, 4, 16384u, &status);
+	} else {
+		respData = rw_sync_http_request(rw_sapd_session(), req, 4, 16384u, &status, NULL);
+	}
 	t_in_anisette_fetch--;
 
 	if (status == 0 || status == 503) {
