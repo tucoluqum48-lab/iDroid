@@ -943,7 +943,7 @@ func cellularJob() map[string]any {
 }
 
 // Bump whenever daemonJob, installerJob, locationJob, cellularJob, or the DNS job definition changes.
-const ownJobsStampVersion = "own-v4"
+const ownJobsStampVersion = "own-v5"
 
 func ownJobsStamp(root string, st os.FileInfo) string {
 	_, daemonErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-daemon"))
@@ -951,12 +951,13 @@ func ownJobsStamp(root string, st os.FileInfo) string {
 	_, dnsErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-dns"))
 	_, locErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-location"))
 	_, cellErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-cellular"))
+	_, aniErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted"))
 	var ino uint64
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		ino = sys.Ino
 	}
-	return fmt.Sprintf("%s daemon=%t inst=%t dns=%t loc=%t cell=%t size=%d mtime=%d ino=%d\n",
-		ownJobsStampVersion, daemonErr == nil, instErr == nil, dnsErr == nil, locErr == nil, cellErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
+	return fmt.Sprintf("%s daemon=%t inst=%t dns=%t loc=%t cell=%t ani=%t size=%d mtime=%d ino=%d\n",
+		ownJobsStampVersion, daemonErr == nil, instErr == nil, dnsErr == nil, locErr == nil, cellErr == nil, aniErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
 }
 
 // ensureOwnJobs puts iDroid's daemons into /System/Library/xpc/launchd.plist where they are
