@@ -200,11 +200,6 @@ inline char** build_merged_env(const char* const* caller_envp,
   return r;
 }
 
-#ifndef IDROID_PROC_INJECT_ONLY
-// Sets up the process table with the first process (pid 1, task 0).
-void init_first(int32_t pid);
-int32_t self_pid();
-
 // Loads /usr/libexec/idroid-inject.conf from the guest root into memory.
 void load_inject_conf();
 std::string match_guest_inject_dylibs(const char* gpath);
