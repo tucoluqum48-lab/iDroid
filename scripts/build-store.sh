@@ -210,6 +210,7 @@ if [ ! -s "$O/libunicorn_arm64.a" ]; then
   cmake --build "$OBJ/unicorn-build" --target unicorn -j "$JOBS"
   if [ -f "$OBJ/unicorn-build/libunicorn.a" ]; then cp -f "$OBJ/unicorn-build/libunicorn.a" "$O/libunicorn_arm64.a"; else cp -f "$OBJ/unicorn-build/libunicorn-static.a" "$O/libunicorn_arm64.a"; fi
 cp -f "$OBJ/unicorn-build/libunicorn-common.a" "$O/libunicorn_common.a" 2>/dev/null || cp -f "$OBJ/unicorn-build/unicorn-common/libunicorn-common.a" "$O/libunicorn_common.a"
+cp -f "$OBJ/unicorn-build/libaarch64-softmmu.a" "$O/libaarch64_softmmu.a"
 fi
 
 IOSSTORE_CPP="$IOSSTORE_DIR/app/src/main/cpp"
@@ -239,7 +240,7 @@ rm -f "$O/libipa_nac_ios.a"
 
 xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=27.0 \
   -std=c++20 -Os -Wall -fobjc-arc -Iguest/store -I"$UNICORN_DIR/include" -I"$IOSSTORE_CPP" \
-  guest/store/redwood_nacd.mm "$O/libipa_nac_ios.a" "$O/libunicorn_arm64.a" "$O/libunicorn_common.a" \
+  guest/store/redwood_nacd.mm "$O/libipa_nac_ios.a" "$O/libunicorn_arm64.a" "$O/libunicorn_common.a" "$O/libaarch64_softmmu.a" \
   -framework Foundation -framework Security -framework CoreFoundation -lz \
   -o "$O/redwood_nacd"
 codesign -f -s - "$O/redwood_nacd"
