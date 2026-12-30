@@ -429,4 +429,105 @@ rw_auth_native_read_mode_uid(const char *path, uid_t expected_uid)
 }
 #endif /* !_WIN32 */
 
+
+/* auth native guard: split silent vs interactive windows + server cooldown (nx789j f8cc6634) */
+typedef struct {
+	int64_t cooldown_until_ms;
+	int64_t window_start_ms;
+	uint32_t window_count;
+	int64_t last_ok_ms;
+	int64_t server_cooldown_until_ms;
+	int64_t interactive_cooldown_until_ms;
+	int64_t interactive_window_start_ms;
+	uint32_t interactive_window_count;
+} rw_auth_native_guard_t;
+
+static inline bool
+rw_auth_native_guard_allow_ex(rw_auth_native_guard_t *g, int64_t now_ms, bool is_interactive)
+{
+	if (g == NULL) return true;
+	if (g->server_cooldown_until_ms > now_ms) {
+		return false;
+	}
+	if (is_interactive) {
+		if (g->interactive_cooldown_until_ms > now_ms) {
+			return false;
+		}
+		if (g->interactive_window_start_ms == 0LL || (now_ms - g->interactive_window_start_ms) >= 30000LL) {
+			g->interactive_window_start_ms = now_ms;
+			g->interactive_window_count = 0u;
+		}
+		if (g->interactive_window_count >= 3u) {
+			g->interactive_cooldown_until_ms = now_ms + 15000LL;
+			g->interactive_window_count = 0u;
+			g->interactive_window_start_ms = 0LL;
+			return false;
+		}
+		g->interactive_window_count++;
+		return true;
+	}
+	if (g->cooldown_until_ms > now_ms) {
+		return false;
+	}
+	if (g->window_start_ms == 0LL || (now_ms - g->window_start_ms) >= 30000LL) {
+		g->window_start_ms = now_ms;
+		g->window_count = 0u;
+	}
+	if (g->window_count >= 3u) {
+		g->cooldown_until_ms = now_ms + 30000LL;
+		g->window_count = 0u;
+		g->window_start_ms = 0LL;
+		return false;
+	}
+	g->window_count++;
+	return true;
+}
+
+static inline bool
+rw_auth_native_guard_allow(rw_auth_native_guard_t *g, int64_t now_ms)
+{
+	return rw_auth_native_guard_allow_ex(g, now_ms, false);
+}
+
+static inline int64_t
+rw_auth_native_guard_rem_ms(const rw_auth_native_guard_t *g, int64_t now_ms, bool is_interactive)
+{
+	if (g == NULL) return 0LL;
+	int64_t until = g->server_cooldown_until_ms;
+	int64_t local_until = is_interactive ? g->interactive_cooldown_until_ms : g->cooldown_until_ms;
+	if (local_until > until) {
+		until = local_until;
+	}
+	return (until > now_ms) ? (until - now_ms) : 0LL;
+}
+
+static inline void
+rw_auth_native_guard_record(rw_auth_native_guard_t *g, int64_t now_ms,
+    long http_status, unsigned long body_len, long retry_after_sec, bool auth_ok)
+{
+	if (g == NULL) return;
+	if (auth_ok && http_status == 200L && body_len > 0UL) {
+		g->last_ok_ms = now_ms;
+		return;
+	}
+	int64_t cool_ms = 0LL;
+	if (retry_after_sec > 0L && (http_status == 429L || (http_status == 200L && body_len == 0UL))) {
+		long clamped = retry_after_sec;
+		if (clamped < 15L) clamped = 15L;
+		if (clamped > 180L) clamped = 180L;
+		cool_ms = (int64_t)clamped * 1000LL;
+	} else if (http_status == 429L) {
+		cool_ms = 30000LL;
+	}
+	if (cool_ms > 0LL) {
+		int64_t target = now_ms + cool_ms;
+		if (target > g->server_cooldown_until_ms) {
+			g->server_cooldown_until_ms = target;
+		}
+		if (target > g->cooldown_until_ms) {
+			g->cooldown_until_ms = target;
+		}
+	}
+}
+
 #endif /* REDWOOD_ANISETTE_UTIL_H */
