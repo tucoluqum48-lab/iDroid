@@ -704,8 +704,17 @@ rw_auth_native_select_mode(
 	if (promoted_out != NULL) {
 		*promoted_out = false;
 	}
-	return rw_auth_native_resolve_effective_mode(
+	int eff = rw_auth_native_resolve_effective_mode(
 	    raw_mode, has_password, is_silent, cred_source, downgraded_out);
+	/* mac-pet (3) promoted to configurator (4) for interactive password logins
+	 * (cs 0 = amsaccountsd AMSAuthenticateTask, 2 = iOS 27 AMSUIAuthenticateTask). */
+	if (eff == 3 && rw_auth_native_configurator_allowed(has_password, is_silent, cred_source)) {
+		if (promoted_out != NULL) {
+			*promoted_out = true;
+		}
+		return 4;
+	}
+	return eff;
 }
 
 static inline bool
