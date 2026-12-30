@@ -115,6 +115,10 @@ jobs:
           scripts/build-audio.sh
           scripts/build-gamepad.sh
           scripts/build-installer.sh
+          scripts/build-dns.sh
+          scripts/build-location.sh
+          scripts/build-hooks.sh
+          scripts/build-daemon.sh
           scripts/build-store.sh
 
       - name: CarPlay display encoder tests
