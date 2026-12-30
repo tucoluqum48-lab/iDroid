@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: tucoluqum48-lab <tucoluqum48@gmail.com>
+Date: Sun, 27 Dec 2026 19:36:20 +0000
+Subject: [PATCH] air: read STORE_OLD (store without explicit types)
+
+---
+ crates/metal2vulkan-air/src/bitcode/codes.rs  |  4 ++-
+ .../metal2vulkan-air/src/bitcode/function.rs  | 30 +++++++++++++++++++
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/crates/metal2vulkan-air/src/bitcode/codes.rs b/crates/metal2vulkan-air/src/bitcode/codes.rs
+index 5d84fa5c0fada3ae60885dcc20e8e7c149e5da67..1efc42783875573f8ff16ff776fa80cffa9bf1f0 100644
+--- a/crates/metal2vulkan-air/src/bitcode/codes.rs
++++ b/crates/metal2vulkan-air/src/bitcode/codes.rs
+@@ -183,6 +183,8 @@ pub(crate) const FUNC_CALL: u32 = 34;
+ pub(crate) const FUNC_DEBUG_LOC: u32 = 35;
+ pub(crate) const FUNC_FENCE: u32 = 36;
+ pub(crate) const FUNC_LOADATOMIC: u32 = 41;
++/// `FUNC_CODE_INST_STORE_OLD`: a store with no explicit value type (pre-3.7 writers).
++pub(crate) const FUNC_STORE_OLD: u32 = 24;
+ pub(crate) const FUNC_GEP: u32 = 43;
+ pub(crate) const FUNC_STORE: u32 = 44;
+ pub(crate) const FUNC_STOREATOMIC: u32 = 45;
+@@ -196,7 +198,7 @@ pub(crate) const FUNC_BLOCKADDR_USERS: u32 = 60;
+ /// RESUME, LANDINGPAD_OLD, STOREATOMIC_OLD, LANDINGPAD, CLEANUPRET, CATCHRET, CATCHPAD,
+ /// CLEANUPPAD, CATCHSWITCH, OPERAND_BUNDLE, CALLBR.
+ pub(crate) const FUNC_UNSUPPORTED: &[u32] = &[
+-    4, 5, 13, 23, 24, 31, 37, 38, 39, 40, 42, 47, 48, 49, 50, 51, 52, 55, 57,
++    4, 5, 13, 23, 31, 37, 38, 39, 40, 42, 47, 48, 49, 50, 51, 52, 55, 57,
+ ];
+ /// Debug records (`DEBUG_RECORD_VALUE` … `DEBUG_RECORD_LABEL`, LLVM 19+): debug info, which the IR
+ /// does not keep, like `DEBUG_LOC`.
+diff --git a/crates/metal2vulkan-air/src/bitcode/function.rs b/crates/metal2vulkan-air/src/bitcode/function.rs
+index 5dc46b366104c2c3ad9a1d939615ab6c2f4c6536..05466ef95dcc4958b2078ea765084db10fa95ec5 100644
+--- a/crates/metal2vulkan-air/src/bitcode/function.rs
++++ b/crates/metal2vulkan-air/src/bitcode/function.rs
+@@ -1210,6 +1210,36 @@ impl FnDecoder {
+                 };
+                 self.push(s, cx, code, (ty, tid), kind, m)
+             }
++            FUNC_STORE_OLD => {
++                // STORE_OLD: [ptrty, ptr, val, align, vol]. The value's type is the pointer's
++                // contained type (LLVM BitcodeReader.cpp, getContainedTypeID).
++                let (ptr, ptr_ty, ptr_tid) = self.pair_id(s, cx, &mut r, m)?;
++                if !matches!(cx.types.get(ptr_ty), Some(Type::Ptr { .. })) {
++                    return Err(bad());
++                }
++                let val_tid = Self::contained(cx, ptr_tid, 0);
++                if val_tid == NO_TYPE_ID {
++                    return Err(bad());
++                }
++                let val_ty = cx
++                    .type_ids
++                    .ty(cx.bc_types, val_tid)
++                    .ok_or_else(|| s.err(BitcodeError::BadType))?;
++                let val = self.typed(s, cx, &mut r, val_ty, m)?;
++                if r.left() != 2 {
++                    return Err(bad());
++                }
++                let align = align(r.next(s)?).ok_or_else(bad)?;
++                let volatile = flag(s, code, r.next(s)?)?;
++                let kind = InstKind::Store {
++                    val,
++                    ptr,
++                    align,
++                    volatile,
++                    atomic: None,
++                };
++                self.push(s, cx, code, (void, NO_TYPE_ID), kind, m)
++            }
+             FUNC_STORE | FUNC_STOREATOMIC => {
+                 let (ptr, _) = self.pair(s, cx, &mut r, m)?;
+                 let (val, _) = self.pair(s, cx, &mut r, m)?;
