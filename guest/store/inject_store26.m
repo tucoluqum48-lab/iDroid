@@ -9368,9 +9368,14 @@ rw_diag_collect_buy_body_summary(NSData *body, char *out, size_t cap)
 static void
 hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp, id activity, id h1, id h2)
 {
-	if (g_is_accountsd && rw_req_is_accountsd_auth_native(req) &&
-	    rw_accountsd_maybe_shortcircuit_auth(req, h2)) {
-		return;
+	if (g_is_accountsd) {
+		NSURL *ru = [req respondsToSelector:@selector(URL)]
+		    ? ((NSURL *(*)(id, SEL))objc_msgSend)(req, @selector(URL)) : nil;
+		if (ru != nil && rw_is_acd_auth_url(ru) && ru.path != nil && ru.path.UTF8String != NULL &&
+		    rw_auth_is_native_auth_path(ru.path.UTF8String) &&
+		    rw_accountsd_maybe_shortcircuit_auth(req, h2)) {
+			return;
+		}
 	}
 	id effReq = g_is_accountsd ? rw_rewrite_accountsd_auth_request(req) : req;
 	if (g_is_appstored) {
