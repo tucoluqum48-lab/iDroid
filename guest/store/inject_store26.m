@@ -7941,6 +7941,7 @@ rw_rewrite_accountsd_auth_request(id req)
 	return req;
 }
 
+static inline __attribute__((unused)) bool
 rw_fp_should_auto_enroll(
     bool is_appstored,
     bool loopback,
@@ -7955,15 +7956,6 @@ rw_fp_should_auto_enroll(
 	if (!is_appstored || !loopback || armed_marker_exists || dsid == 0ULL || !has_xtoken) {
 		return false;
 	}
-	if (latched_done_dsid == dsid) {
-		return false;
-	}
-	if (last_attempt_dsid == dsid && last_attempt_ms > 0LL &&
-	    now_ms >= last_attempt_ms && (now_ms - last_attempt_ms) < 120000LL) {
-		return false;
-	}
-	return true;
-}
 
 static pthread_mutex_t g_fp_enroll_trig_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_fp_enroll_done_dsid = 0ULL;
@@ -7989,17 +7981,6 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 		g_fp_enroll_last_dsid = dsid;
 		g_fp_enroll_last_ms = now_ms;
 	}
-	pthread_mutex_unlock(&g_fp_enroll_trig_mu);
-	if (!go) {
-		return;
-	}
-
-	NSString *baseCopy = [baseStr copy];
-	NSString *tokCopy = [xToken copy];
-	NSString *sfCopy = (storefront != nil && storefront.length > 0) ? [storefront copy] : nil;
-	char podBuf[16] = "";
-	if (buyHost != nil && buyHost.UTF8String != NULL) {
-		rw_dd_extract_pod_tag(buyHost.UTF8St
 
 static void rw_dd_capture_request_headers(id req);
 static void rw_dd_capture_response_cookies(id result);
