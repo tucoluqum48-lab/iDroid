@@ -1,0 +1,1 @@
+char foundation_dummy_symbol;

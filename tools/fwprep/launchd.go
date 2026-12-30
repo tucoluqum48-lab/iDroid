@@ -572,7 +572,7 @@ func validBinaryPlist(path string) bool {
 // A pruned cache may contain only our jobs. It is not a firmware source.
 func hasNativeJobs(jobs map[string]any) bool {
 	for key, raw := range jobs {
-		if _, ok := raw.(map[string]any); ok && !strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") {
+		if _, ok := raw.(map[string]any); ok && !strings.HasPrefix(key, "/System/Library/LaunchDaemons/dev.idroid.") && key != anisettedJobKey && key != nacdJobKey {
 			return true
 		}
 	}
@@ -896,6 +896,38 @@ func daemonJob(takeDnssd bool) map[string]any {
 	return job
 }
 
+// iDroid Ultra fork: the anisetted daemon (Apple ID) run as its own job.
+const anisettedJobKey = "/System/Library/LaunchDaemons/com.redwood.anisetted.plist"
+
+func anisettedJob() map[string]any {
+	return map[string]any{
+		"Label":            "com.redwood.anisetted",
+		"ProgramArguments": []any{"/usr/libexec/redwood_anisetted"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        true,
+		"EnablePressuredExit": false,
+		"JetsamPriority":      100,
+		"ThrottleInterval":    1,
+	}
+}
+const nacdJobKey = "/System/Library/LaunchDaemons/com.redwood.nacd.plist"
+
+func nacdJob() map[string]any {
+	return map[string]any{
+		"Label":               "com.redwood.nacd",
+		"ProgramArguments":    []any{"/usr/libexec/redwood_nacd", "--state-dir", "/private/var/hakios_sapd/nac", "--port", "19836"},
+		"UserName":            "root",
+		"RunAtLoad":           false,
+		"EnablePressuredExit": false,
+		"KeepAlive": map[string]any{
+			"PathState": map[string]any{"/private/var/hakios_sapd/anisette_url.txt": true},
+		},
+		"ThrottleInterval": 5,
+	}
+}
+
+
 func installerJob() map[string]any {
 	return map[string]any{
 		"Label":            "dev.idroid.installd",
@@ -930,7 +962,7 @@ func cellularJob() map[string]any {
 }
 
 // Bump whenever daemonJob, installerJob, locationJob, cellularJob, or the DNS job definition changes.
-const ownJobsStampVersion = "own-v4"
+const ownJobsStampVersion = "own-v7"
 
 func ownJobsStamp(root string, st os.FileInfo) string {
 	_, daemonErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-daemon"))
@@ -938,12 +970,13 @@ func ownJobsStamp(root string, st os.FileInfo) string {
 	_, dnsErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-dns"))
 	_, locErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-location"))
 	_, cellErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-cellular"))
+	_, aniErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted"))
 	var ino uint64
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		ino = sys.Ino
 	}
-	return fmt.Sprintf("%s daemon=%t inst=%t dns=%t loc=%t cell=%t size=%d mtime=%d ino=%d\n",
-		ownJobsStampVersion, daemonErr == nil, instErr == nil, dnsErr == nil, locErr == nil, cellErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
+	return fmt.Sprintf("%s daemon=%t inst=%t dns=%t loc=%t cell=%t ani=%t size=%d mtime=%d ino=%d\n",
+		ownJobsStampVersion, daemonErr == nil, instErr == nil, dnsErr == nil, locErr == nil, cellErr == nil, aniErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
 }
 
 // ensureOwnJobs puts iDroid's daemons into /System/Library/xpc/launchd.plist where they are
@@ -1000,6 +1033,29 @@ func ensureOwnJobs(root string) error {
 // four legacy daemons (installd, dns, location, cellular) and takes over
 // com.apple.dnssd.service from mDNSResponder. Says whether anything changed.
 func ownJobs(root string, lds map[string]any) bool {
+	// iDroid Ultra fork: install the anisetted job whenever its binary is present.
+	if _, anisetteErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted")); anisetteErr == nil {
+		job := anisettedJob()
+		if !reflect.DeepEqual(lds[anisettedJobKey], job) {
+			changed = true
+		}
+		lds[anisettedJobKey] = job
+	} else if os.IsNotExist(anisetteErr) && lds[anisettedJobKey] != nil {
+		delete(lds, anisettedJobKey)
+		changed = true
+	}
+
+	if _, nacdErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_nacd")); nacdErr == nil {
+		job := nacdJob()
+		if !reflect.DeepEqual(lds[nacdJobKey], job) {
+			changed = true
+		}
+		lds[nacdJobKey] = job
+	} else if os.IsNotExist(nacdErr) && lds[nacdJobKey] != nil {
+		delete(lds, nacdJobKey)
+		changed = true
+	}
+
 	changed := false
 	mdns, _ := lds[mdnsJobKey].(map[string]any)
 	services, _ := mdns["MachServices"].(map[string]any)

@@ -638,6 +638,41 @@ void exec_affinity(const char* path) {
 // The strings added to a program's environment, into `out` (room for 20): the --system-env
 // ones, the --guest-env ones unless --only names other programs (some daemons do not survive
 // a changed environment), and the panel's, which every program gets. Returns how many.
+static std::vector<InjectRule>& inject_rules_storage() {
+  static auto* rules = new std::vector<InjectRule>();
+  return *rules;
+}
+static bool g_inject_loaded = false;
+
+void load_inject_conf() {
+  g_inject_loaded = true;
+  auto& rules = inject_rules_storage();
+  rules.clear();
+  char hp[path::kMax];
+  if (path::resolve("/usr/libexec/idroid-inject.conf", true, hp) != 0) return;
+  FILE* f = fopen(hp, "rb");
+  if (!f) return;
+  std::string content;
+  char buf[4096];
+  while (size_t got = fread(buf, 1, sizeof buf, f)) {
+    content.append(buf, got);
+    if (content.size() >= 256 * 1024) break;
+  }
+  fclose(f);
+  rules = parse_inject_conf(content);
+}
+
+std::string match_guest_inject_dylibs(const char* gpath) {
+  if (!gpath || !gpath[0]) return {};
+  if (!g_inject_loaded) load_inject_conf();
+  const auto& rules = inject_rules_storage();
+  if (rules.empty()) return {};
+  return match_inject_dylibs(rules, gpath, [](const char* dylib) {
+    char hp[path::kMax];
+    return path::resolve(dylib, true, hp) == 0 && access(hp, R_OK) == 0;
+  });
+}
+
 int guest_env(const char* gpath, const char** out) {
   int n = 0;
   const bool traced = only_matches(gpath);
@@ -721,6 +756,27 @@ int guest_env(const char* gpath, const char** out) {
     char host[path::kMax];
     if (path::resolve("/usr/libexec/idroid-sensors.dylib", true, host) == 0 && access(host, R_OK) == 0)
       out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-sensors.dylib";
+  }
+  {
+    const std::string conf_libs = match_guest_inject_dylibs(gpath);
+    if (!conf_libs.empty()) {
+      static thread_local std::string merged;
+      bool found = false;
+      for (int i = 0; i < n; ++i) {
+        const std::string_view e(out[i]);
+        if (e.starts_with("DYLD_INSERT_LIBRARIES=")) {
+          merged = "DYLD_INSERT_LIBRARIES=" +
+                   merge_dyld_insert(e.substr(sizeof("DYLD_INSERT_LIBRARIES=") - 1), conf_libs);
+          out[i] = merged.c_str();
+          found = true;
+          break;
+        }
+      }
+      if (!found && n < 240) {
+        merged = "DYLD_INSERT_LIBRARIES=" + conf_libs;
+        out[n++] = merged.c_str();
+      }
+    }
   }
   return n;
 }
@@ -2139,6 +2195,9 @@ bool is_protected_daemon(const char* path) {
       "/usr/libexec/idroid-anisette",
       "/usr/libexec/idroid-nacd",
       "/usr/libexec/cameracaptured",
+      "/usr/libexec/redwood_anisetted",
+      "/usr/libexec/redwood_fpdec",
+      "/usr/libexec/redwood_bio_ctl",
   };
   const std::string_view p(path);
   for (std::string_view prot : kProtectedPaths)

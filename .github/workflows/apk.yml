@@ -86,8 +86,15 @@ jobs:
       - uses: actions/checkout@v7
       - name: Xcode
         run: |
-          DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app" ]; then
+            DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          else
+            echo "Xcode ${XCODE_VERSION} not present; using the runner default:" >&2
+            ls /Applications | grep -i '^Xcode' >&2 || true
+            DEVELOPER_DIR="$(xcode-select -p)"
+          fi
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -version
           DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
 
       # The Metal bundles are built from reims-vgpu's guest sources and gpu/bundle alone: kept by
@@ -108,6 +115,10 @@ jobs:
           scripts/build-audio.sh
           scripts/build-gamepad.sh
           scripts/build-installer.sh
+          scripts/build-store.sh
+
+      - name: Guest injection dylibs (lock / phone / locspoof / gpufix)
+        run: sh scripts/build-ultra-guest.sh
           scripts/build-dns.sh
           scripts/build-location.sh
           scripts/build-hooks.sh
@@ -125,7 +136,7 @@ jobs:
         run: |
           mkdir -p build/ios
           tar -cf build/ios/ios.tar -C build camera guest-airplay guest-audio guest-audio-mac guest-gamepad guest-installer guest-dns \
-            guest-location guest-hooks guest-daemon guest-stopwatch \
+            guest-location guest-hooks guest-daemon guest-stopwatch guest-store \
             gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle \
             gpu/bundle-mac/reims-graphics.bundle
           ls -l build/ios
