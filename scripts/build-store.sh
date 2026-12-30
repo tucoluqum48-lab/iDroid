@@ -103,6 +103,7 @@ AA_LIB="$O/libapple_auth.a"
 rm -f "$AA_LIB"
 AA_SRCS="
   src/adi/core.cpp
+  src/adi/ios.cpp
   src/adi/key_derivation.cpp
   src/adi/file_key/mutation.cpp
   src/adi/state.cpp
