@@ -8,7 +8,10 @@
 set -e
 cd "$(dirname "$0")/.."
 NDK="${ANDROID_NDK:-/home/user/hyperglass/android-ndk-r28c}"
-CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+HN="$(uname -s | tr 'A-Z' 'a-z')-x86_64"
+CLANG="$NDK/toolchains/llvm/prebuilt/$HN/bin/clang"
+[ -x "$CLANG" ] || CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+[ -x "$CLANG" ] || CLANG="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang"
 [ -x "$CLANG" ] || { echo "clang not found: $CLANG (set ANDROID_NDK)" >&2; exit 1; }
 S="$PWD/guest/lock/stubs"
 OUT="$PWD/build/assets/daemons"
