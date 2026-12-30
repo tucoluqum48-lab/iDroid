@@ -9368,6 +9368,10 @@ rw_diag_collect_buy_body_summary(NSData *body, char *out, size_t cap)
 static void
 hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp, id activity, id h1, id h2)
 {
+	if (g_is_accountsd && rw_req_is_accountsd_auth_native(req) &&
+	    rw_accountsd_maybe_shortcircuit_auth(req, h2)) {
+		return;
+	}
 	id effReq = g_is_accountsd ? rw_rewrite_accountsd_auth_request(req) : req;
 	if (g_is_appstored) {
 		effReq = rw_enrich_mzpurchase_daap_request(effReq);
