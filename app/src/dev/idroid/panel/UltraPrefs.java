@@ -176,5 +176,4 @@ final class UltraPrefs {
         prefs(c).edit().putBoolean("face_enabled", on).apply();
     }
 
-    static boolean galleryAuto(Context c) { return GalleryBridge.autoSync(c); }
 }
