@@ -75,7 +75,7 @@ extern char **environ;
 #define RW_ANI_CFG_SESSION_TTL_MS  0LL  /* 0 = persist until server invalidation */
 #define RW_ANI_CFG_IN_FLIGHT_MAX_MS 35000LL
 #define RW_ANI_STORE_PROF_NAME   "adi.pb"
-#define RW_ANI_PROV_CLIENT_INFO  "<MacBookPro13,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+#define RW_ANI_PROV_CLIENT_INFO  "<iPhone19,3> <iPhone OS;27.2.1;24B156> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
 #define RW_ANI_PROV_USER_AGENT   "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
 #define RW_ANI_PROV_APP_NAME     "Setup"
 #define RW_ANI_STORE_USER_AGENT  "Configurator/2.17 (Macintosh; OS X 15.2; 24C101) AppleWebKit/0620.1.16.11.6"
