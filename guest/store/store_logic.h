@@ -661,7 +661,9 @@ rw_dsid_resolve_candidates(
 static inline bool
 rw_auth_native_configurator_allowed(bool has_password, bool is_silent, long cred_source)
 {
-	return has_password && !is_silent && cred_source == 0L;
+	/* iOS 27 (0.12 line) AppStore AMSUIAuthenticateTask sends credentialSource=2 for
+	 * interactive password logins; 0.10's amsaccountsd AMSAuthenticateTask sends 0. */
+	return has_password && !is_silent && (cred_source == 0L || cred_source == 2L);
 }
 
 /*
