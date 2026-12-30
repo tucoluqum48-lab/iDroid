@@ -7980,11 +7980,11 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 {
 	NSString *baseStr = rw_anisette_configured_url();
 	bool loopback = (baseStr != nil && rw_anisette_is_loopback_url(baseStr.UTF8String));
-	bool armed = (access("/private/var/containers/Bundle/Application/.rw_fpdec_armed", F_OK) == 0);
 	bool has_tok = (xToken != nil && xToken.length > 0 && xToken.length <= 4096);
 	int64_t now_ms = rw_monotonic_ms();
 
 	pthread_mutex_lock(&g_fp_enroll_trig_mu);
+	bool armed = (access("/private/var/containers/Bundle/Application/.rw_fpdec_armed", F_OK) == 0);
 	bool go = rw_fp_should_auto_enroll(
 	    g_is_appstored, loopback, armed, dsid, has_tok,
 	    g_fp_enroll_done_dsid, g_fp_enroll_last_dsid, now_ms, g_fp_enroll_last_ms);
@@ -8002,116 +8002,38 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 	NSString *sfCopy = (storefront != nil && storefront.length > 0) ? [storefront copy] : nil;
 	char podBuf[16] = "";
 	if (buyHost != nil && buyHost.UTF8String != NULL) {
-		rw_dd_extract_pod_tag(buyHost.UTF8StP)hook_apc_ifetch_err, (IMP *)&orig_apc_ifetch_err) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "_fetchAnisetteDataAndProvisionIfNecessary:withCompletion:",
-		    false, (IMP)hook_apc_ifetch_comp, (IMP *)&orig_apc_ifetch_comp) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "legacyAnisetteDataForDSID:withCompletion:",
-		    false, (IMP)hook_apc_legacy_comp, (IMP *)&orig_apc_legacy_comp) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "syncWithSIMData:completion:",
-		    false, (IMP)hook_apc_sync_comp, (IMP *)&orig_apc_sync_comp) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "eraseWithCompletion:",
-		    false, (IMP)hook_apc_erase_comp, (IMP *)&orig_apc_erase_comp) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "resetDeviceIdentityWithCompletion:",
-		    false, (IMP)hook_apc_reset_id, (IMP *)&orig_apc_reset_id) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "setTimeAdjustmentWithServerTime:completion:",
-		    false, (IMP)hook_apc_set_time_adj, (IMP *)&orig_apc_set_time_adj) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "refreshBAADeviceTokenWithCompletion:",
-		    false, (IMP)hook_apc_refresh_baa, (IMP *)&orig_apc_refresh_baa) ? 1 : 0;
-		cnt += rw_hook_method("AKAnisetteProvisioningController", "provisionWithCompletion:",
-		    false, (IMP)hook_apc_prov_comp, (IMP *)&orig_apc_prov_comp) ? 1 : 0;
-		rw_record_boot_hooks(RW_GRP_AK_APC, cnt);
-		if (g_store_verbose) {
-			rw_log("redwood_store[%s]: AKAnisetteProvisioningController opt-in relay armed (%d)\n", g_proc, cnt);
-		}
+		rw_dd_extract_pod_tag(buyHost.UTF8String, podBuf, sizeof(podBuf));
 	}
-	if (!done_req_ani && objc_getClass("AKAnisetteData") != Nil) {
-		int rcnt = 0;
-		rcnt += rw_hook_method("NSMutableURLRequest", "ak_addAnisetteHeaders",
-		    false, (IMP)hook_ak_add_anisette_hdrs, (IMP *)&orig_ak_add_anisette_hdrs) ? 1 : 0;
-		rcnt += rw_hook_method("NSMutableURLRequest", "ak_addAttestationDataHeaders",
-		    false, (IMP)hook_ak_add_attest_hdrs, (IMP *)&orig_ak_add_attest_hdrs) ? 1 : 0;
-		rcnt += rw_hook_method("NSMutableURLRequest", "ak_addClientInfoHeader",
-		    false, (IMP)hook_ak_add_client_info_hdr, (IMP *)&orig_ak_add_client_info_hdr) ? 1 : 0;
-		rcnt += rw_hook_method("NSMutableURLRequest", "ak_addDeviceUDIDHeader",
-		    false, (IMP)hook_ak_add_device_udid_hdr, (IMP *)&orig_ak_add_device_udid_hdr) ? 1 : 0;
-		rcnt += rw_hook_method("NSMutableURLRequest", "ak_addProvisioningUDIDHeader",
-		    false, (IMP)hook_ak_add_prov_udid_hdr, (IMP *)&orig_ak_add_prov_udid_hdr) ? 1 : 0;
-		if (rcnt > 0) {
-			done_req_ani = true;
-			rw_record_boot_hooks(RW_GRP_AK_REQ, rcnt);
-			if (g_store_verbose) {
-				rw_log("redwood_store[%s]: NSMutableURLRequest AuthKit GSA header hooks armed (%d)\n",
-				    g_proc, rcnt);
+	NSString *podCopy = (podBuf[0] != '\0' && strcmp(podBuf, "none") != 0)
+	    ? [NSString stringWithUTF8String:podBuf] : nil;
+
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		@autoreleasepool {
+			NSString *trimmed = [baseCopy stringByTrimmingCharactersInSet:
+			    [NSCharacterSet characterSetWithCharactersInString:@"/"]];
+			NSString *enrollUrl = [trimmed stringByAppendingString:@"/v1/fairplay/auto_enroll"];
+
+			NSMutableDictionary *payload = [@{
+				@"dsid": @(dsid),
+				@"x_token": tokCopy,
+			} mutableCopy];
+			if (podCopy.length > 0) payload[@"pod"] = podCopy;
+			if (sfCopy.length > 0) payload[@"storefront"] = sfCopy;
+			NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+			if (body.length == 0) return;
+
+			long status = 0;
+			NSData *resp = rw_anisette_http_request(@"POST", enrollUrl, @"application/json", body, 28, 16384u, &status);
+			if (status == 200 || status == 409) {
+				pthread_mutex_lock(&g_fp_enroll_trig_mu);
+				g_fp_enroll_done_dsid = dsid;
+				pthread_mutex_unlock(&g_fp_enroll_trig_mu);
 			}
+			rw_log("redwood_store[appstored]: zero-VM fp auto_enroll pod=%.12s http=%ld bytes=%lu\n",
+			    podCopy != nil ? podCopy.UTF8String : "default",
+			    status, (unsigned long)resp.length);
 		}
-	}
-	if (g_is_akd && !done_aias && objc_getClass("AIASSession") != Nil) {
-		if (rw_hook_method("AIASSession",
-		        "requestWithURL:data:clientInfo:proxiedClientInfo:companionClientInfo:appleITeamId:appleIClientId:additionalHeaders:",
-		        false, (IMP)hook_aias_request_with_url, (IMP *)&orig_aias_req_with_url)) {
-			done_aias = true;
-			rw_record_boot_hooks(RW_GRP_AK_REQ, 1);
-			if (g_store_verbose) {
-				rw_log("redwood_store[akd]: AIASSession GSA identity alignment hook armed\n");
-			}
-		}
-	}
-	if (!done_ams_ani && !g_is_preferences && !g_is_icloud_kc_only && !g_is_cdpd && objc_getClass("AMSAnisette") != Nil) {
-		int cnt = 0;
-		/* Do NOT short-circuit +headersForRequest:account:type:bag: so stock AMS merges both V1 MD & V1.5 AMD */
-		cnt += rw_hook_method("AMSAnisette", "_headersForRequest:account:type:",
-		    true, (IMP)hook_ams_anisette_ihdrs, (IMP *)&orig_ams_anisette_ihdrs) ? 1 : 0;
-		cnt += rw_hook_method("AMSAnisette", "_handleActionName:actionData:account:type:bag:",
-		    true, (IMP)hook_ams_ani_handle_action, (IMP *)&orig_ams_ani_handle_action) ? 1 : 0;
-		cnt += rw_hook_method("AMSAnisette", "_eraseProvisioningForType:account:",
-		    true, (IMP)hook_ams_ani_erase, (IMP *)&orig_ams_ani_erase) ? 1 : 0;
-		cnt += rw_hook_method("AMSAnisette", "_syncMachineWithActionData:type:account:bag:",
-		    true, (IMP)hook_ams_ani_sync, (IMP *)&orig_ams_ani_sync) ? 1 : 0;
-		if (objc_getClass("AMSAnisetteProvisionTask") != Nil) {
-			cnt += rw_hook_method("AMSAnisetteProvisionTask", "_startProvisioningWithOutputSessionID:error:",
-			    false, (IMP)hook_ams_prov_start, (IMP *)&orig_ams_prov_start) ? 1 : 0;
-			cnt += rw_hook_method("AMSAnisetteProvisionTask", "_processFinishProvisioningResult:sessionID:error:",
-			    false, (IMP)hook_ams_prov_finish, (IMP *)&orig_ams_prov_finish) ? 1 : 0;
-		}
-		if (cnt > 0) {
-			done_ams_ani = true;
-			rw_record_boot_hooks(RW_GRP_AMS_ANI, cnt);
-			if (g_store_verbose) {
-				rw_log("redwood_store[%s]: AMSAnisette V1+V1.5 & ProvisionTask opt-in relay armed (%d)\n", g_proc, cnt);
-			}
-		}
-	}
-	if (!done_ams_kb && g_is_store_proc && objc_getClass("AMSKeybag") != Nil) {
-		int cnt = 0;
-		cnt += rw_hook_method("AMSKeybag", "keybagSyncDataWithAccountID:transactionType:error:",
-		    false, (IMP)hook_kb_sync_acct, (IMP *)&orig_kb_sync_acct) ? 1 : 0;
-		cnt += rw_hook_method("AMSKeybag", "keybagSyncData:transactionType:outError:",
-		    false, (IMP)hook_kb_sync_legacy, (IMP *)&orig_kb_sync_legacy) ? 1 : 0;
-		cnt += rw_hook_method("AMSKeybag", "keybagSyncDataWithAccountID:transactionType:errorForSwift:",
-		    false, (IMP)hook_kb_sync_swift, (IMP *)&orig_kb_sync_swift) ? 1 : 0;
-		cnt += rw_hook_method("AMSKeybag", "importKeybagWithData:error:",
-		    false, (IMP)hook_kb_import, (IMP *)&orig_kb_import) ? 1 : 0;
-		cnt += rw_hook_method("AMSKeybag", "importKeybagData:outError:",
-		    false, (IMP)hook_kb_import_legacy, (IMP *)&orig_kb_import_legacy) ? 1 : 0;
-		if (cnt > 0) {
-			done_ams_kb = true;
-			rw_record_boot_hooks(RW_GRP_AMS_KB, cnt);
-			if (g_store_verbose) {
-				rw_log("redwood_store[%s]: AMSKeybag opt-in kbsync fallback armed (%d)\n", g_proc, cnt);
-			}
-		}
-	}
-	if (g_is_preferences && done_aa_prov && done_aa_abs && done_aa_nac && done_aa_login_diag &&
-	    done_aa_ld_req && done_aa_la_req && done_aa_ctx_hdr && done_aa_resp_diag &&
-	    done_baa_dev && done_apc && done_req_ani &&
-	    done_aa_so_ctrl && done_aaui_so_del && done_aaui_dls &&
-	    done_aa_ff && done_aaui_ff && done_aaui_so_ui && done_ids_signin) {
-		__atomic_store_n(&g_pref_all_done, 1, __ATOMIC_RELEASE);
-	}
-	if (g_is_akd && done_akd_aps && done_ak_aps_str && done_baa_dev && done_baa_signer && done_baa_data &&
-	    done_nat && done_svc && done_apc && done_req_ani && done_aias) {
-		__atomic_store_n(&g_akd_all_done, 1, __ATOMIC_RELEASE);
-	}
+	});
 }
 
 static bool
