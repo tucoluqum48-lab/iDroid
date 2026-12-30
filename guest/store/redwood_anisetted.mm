@@ -4633,10 +4633,144 @@ struct FairPlayAutoDecrypt {
 
 static FairPlayAutoDecrypt g_fpdec;
 
+/* BEGIN RW_V59_FP_ENROLL_LOGIC */
+static inline __attribute__((unused)) bool
+rw_fp_enroll_contains_ci(const char *hay, const char *needle)
+{
+	if (hay == NULL || needle == NULL || needle[0] == '\0') return false;
+	size_t nlen = strlen(needle);
+	size_t hlen = strlen(hay);
+	if (nlen > hlen) return false;
+	for (size_t i = 0u; i + nlen <= hlen; i++) {
+		size_t j = 0u;
+		for (; j < nlen; j++) {
+			if (rw_ani_ascii_tolower((unsigned char)hay[i + j]) !=
+			    rw_ani_ascii_tolower((unsigned char)needle[j])) {
+				break;
+			}
+		}
+		if (j == nlen) return true;
+	}
+	return false;
+}
+
+static inline __attribute__((unused)) bool
+rw_fp_enroll_is_limit_failure(const char *failure_type, const char *message)
+{
+	if (failure_type != NULL) {
+		if (strcmp(failure_type, "2015") == 0 ||
+		    strcmp(failure_type, "3005") == 0 ||
+		    strcmp(failure_type, "5002") == 0) {
+			return true;
+		}
+	}
+	if (message != NULL && message[0] != '\0') {
+		if (rw_fp_enroll_contains_ci(message, "5 computers") ||
+		    rw_fp_enroll_contains_ci(message, "authorized 5") ||
+		    rw_fp_enroll_contains_ci(message, "deauthorize") ||
+		    rw_fp_enroll_contains_ci(message, "authorization limit")) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static inline __attribute__((unused)) bool
+rw_fp_enroll_is_auth_expired(long http_status, const char *failure_type)
+{
+	if (http_status == 401L || http_status == 403L) return true;
+	if (failure_type != NULL) {
+		if (strcmp(failure_type, "2002") == 0 ||
+		    strcmp(failure_type, "2034") == 0 ||
+		    strcmp(failure_type, "2042") == 0 ||
+		    strcmp(failure_type, "5000") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static inline __attribute__((unused)) bool
+rw_fp_enroll_build_pod_url(const char *pod, char *out, size_t cap)
+{
+	if (out != NULL && cap > 0u) out[0] = '\0';
+	if (pod == NULL || pod[0] == '\0' || out == NULL || cap < 64u) return false;
+	const char *p = pod;
+	if (*p == 'p' || *p == 'P') p++;
+	if (*p < '0' || *p > '9') return false;
+	unsigned long v = 0UL;
+	size_t digits = 0u;
+	while (p[digits] != '\0') {
+		if (p[digits] < '0' || p[digits] > '9' || digits >= 3u) return false;
+		v = v * 10UL + (unsigned long)(p[digits] - '0');
+		digits++;
+	}
+	if (v < 1UL || v > 999UL) return false;
+	int n = snprintf(out, cap, "https://p%lu-buy.itunes.apple.com/commerce/machine/authorize", v);
+	return n > 0 && (size_t)n < cap;
+}
+
+static inline __attribute__((unused)) bool
+rw_fp_enroll_valid_apple_url(const char *url)
+{
+	if (url == NULL || strncmp(url, "https://", 8u) != 0) return false;
+	const char *h = url + 8u;
+	const char *slash = strchr(h, '/');
+	if (slash == NULL || slash == h) return false;
+	size_t hlen = (size_t)(slash - h);
+	if (hlen < 11u || hlen > 128u) return false;
+	for (size_t i = 0u; i < hlen; i++) {
+		unsigned char c = (unsigned char)h[i];
+		bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		          (c >= '0' && c <= '9') || c == '.' || c == '-';
+		if (!ok) return false;
+	}
+	static const char k_suf[] = ".apple.com";
+	size_t slen = sizeof(k_suf) - 1u;
+	if (hlen <= slen) return false;
+	for (size_t i = 0u; i < slen; i++) {
+		if (rw_ani_ascii_tolower((unsigned char)h[hlen - slen + i]) != (unsigned char)k_suf[i]) {
+			return false;
+		}
+	}
+	for (const char *q = slash; *q != '\0'; q++) {
+		unsigned char c = (unsigned char)*q;
+		if (c <= 0x20u || c >= 0x7fu) return false;
+	}
+	return true;
+}
+
+static inline __attribute__((unused)) bool
+rw_fp_enroll_format_cred_name(uint32_t user_id, uint32_t key_id, char out[32])
+{
+	if (out == NULL || user_id == 0u || key_id == 0u) return false;
+	int n = snprintf(out, 32u, "%08x_%08x.cred", user_id, key_id);
+	return n == 22;
+}
+
+typedef enum {
+	RW_FP_ENROLL_RUN = 0,
+	RW_FP_ENROLL_SKIP_LIMIT = 1,
+	RW_FP_ENROLL_SKIP_EXISTS = 2,
+	RW_FP_ENROLL_SKIP_BACKOFF = 3,
+} rw_fp_enroll_gate_t;
+
+static inline __attribute__((unused)) rw_fp_enroll_gate_t
+rw_fp_enroll_decide_gate(size_t existing_creds, bool force, bool limit_reached, bool in_backoff)
+{
+	if (limit_reached && !force) return RW_FP_ENROLL_SKIP_LIMIT;
+	if (existing_creds > 0u && !force) return RW_FP_ENROLL_SKIP_EXISTS;
+	if (in_backoff && !force) return RW_FP_ENROLL_SKIP_BACKOFF;
+	return RW_FP_ENROLL_RUN;
+}
+
+static inline __attribute__((unused)) uint32_t
 rw_fp_enroll_user_id_from_dsid(uint64_t dsid)
 {
 	return (uint32_t)(dsid & 0xffffffffULL);
 }
+
+static inline __attribute__((unused)) bool
 rw_fp_enroll_selector_matches_user(const char *selector, uint32_t user_id)
 {
 	if (selector == NULL || user_id == 0u) return false;
@@ -4651,6 +4785,16 @@ rw_fp_enroll_selector_matches_user(const char *selector, uint32_t user_id)
 	}
 	return selector[8] == ':' || selector[8] == '_';
 }
+
+static inline __attribute__((unused)) rw_fp_enroll_gate_t
+rw_fp_enroll_decide_gate_for_dsid(bool dsid_has_cred, bool force, bool limit_reached, bool in_backoff)
+{
+	if (limit_reached && !force) return RW_FP_ENROLL_SKIP_LIMIT;
+	if (dsid_has_cred && !force) return RW_FP_ENROLL_SKIP_EXISTS;
+	if (in_backoff && !force) return RW_FP_ENROLL_SKIP_BACKOFF;
+	return RW_FP_ENROLL_RUN;
+}
+/* END RW_V59_FP_ENROLL_LOGIC */
 
 struct FairPlayAutoEnroll {
 	pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
