@@ -7941,7 +7941,8 @@ rw_rewrite_accountsd_auth_request(id req)
 	return req;
 }
 
-static inline __attribute__((unused)) bool
+#define RW_STORE_AUTH_DIAG_LOG "/private/var/tmp/store_auth_diag.log"
+#define RW_STORE_AUTH_DIAG_MAX_BYTES 16384u
 static inline __attribute__((unused)) bool
 rw_fp_should_auto_enroll(
     bool is_appstored,
@@ -8113,8 +8114,6 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 	}
 }
 
-#define RW_STORE_AUTH_DIAG_LOG "/private/var/tmp/store_auth_diag.log"
-#define RW_STORE_AUTH_DIAG_MAX_BYTES 16384u
 static bool
 rw_accountsd_auth_guard_try_enter(int64_t *remMsOut)
 {
