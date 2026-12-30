@@ -229,7 +229,7 @@ for rel in \
   sap/sap_shims.cpp sap/sap_util.cpp ; do
   obj="$OBJ/ipa_nac/$(echo "$rel" | tr '/.' '__').o"
   NAC_OBJS="$NAC_OBJS $obj"
-  $CXX -target arm64-apple-ios26.0 -isysroot "$SDK_PATH" -std=c++20 -O2 \
+  xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=27.0 -isysroot "$SDK_PATH" -std=c++20 -O2 \
     -I"$IOSSTORE_CPP" -isystem "$UNICORN_DIR/include" \
     -c "$IOSSTORE_CPP/$rel" -o "$obj"
 done
