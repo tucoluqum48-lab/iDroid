@@ -7943,6 +7943,22 @@ rw_rewrite_accountsd_auth_request(id req)
 
 #define RW_STORE_AUTH_DIAG_LOG "/private/var/tmp/store_auth_diag.log"
 #define RW_STORE_AUTH_DIAG_MAX_BYTES 16384u
+static pthread_mutex_t g_auth_native_guard_mu = PTHREAD_MUTEX_INITIALIZER;
+static rw_auth_native_guard_t g_auth_native_guard = { 0 };
+
+static NSData *rw_auto_enroll_post(NSString *urlStr, NSData *body, long *stOut)
+{
+	NSURL *u = [NSURL URLWithString:urlStr];
+	if (u == nil) return nil;
+	NSMutableURLRequest *rq = [NSMutableURLRequest requestWithURL:u];
+	rq.HTTPMethod = @"POST";
+	rq.HTTPBody = body;
+	[rq setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+	long st = 0;
+	NSData *d = rw_sync_http_request(rw_sapd_session(), rq, 28, 16384u, &st, NULL);
+	if (stOut != NULL) *stOut = st;
+	return d;
+}
 static inline __attribute__((unused)) bool
 rw_fp_should_auto_enroll(
     bool is_appstored,
@@ -8023,7 +8039,7 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 			if (body.length == 0) return;
 
 			long status = 0;
-			NSData *resp = rw_anisette_http_request(@"POST", enrollUrl, @"application/json", body, 28, 16384u, &status);
+			NSData *resp = rw_auto_enroll_post(enrollUrl, body, &status);
 			if (status == 200 || status == 409) {
 				pthread_mutex_lock(&g_fp_enroll_trig_mu);
 				g_fp_enroll_done_dsid = dsid;
