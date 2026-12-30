@@ -240,7 +240,7 @@ rm -f "$O/libipa_nac_ios.a"
 xcrun --sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=27.0 \
   -std=c++20 -Os -Wall -fobjc-arc -Iguest/store -I"$UNICORN_DIR/include" -I"$IOSSTORE_CPP" \
   guest/store/redwood_nacd.mm "$O/libipa_nac_ios.a" "$O/libunicorn_arm64.a" \
-  -framework Foundation -framework Security -framework CoreFoundation \
+  -framework Foundation -framework Security -framework CoreFoundation -lz \
   -o "$O/redwood_nacd"
 codesign -f -s - "$O/redwood_nacd"
 
