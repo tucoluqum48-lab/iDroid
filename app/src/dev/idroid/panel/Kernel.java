@@ -328,6 +328,7 @@ final class Kernel {
             Log.e(TAG, "GPU host unavailable for " + device.system + " (see " + new File(home, "gpu-host.log") + ")");
             return State.FAILED;
         }
+        Sapd.start(c, home);
         cmd.addAll(gpu);
         if (device == Device.PHONE) {
             // The picture drawn on the CPU is the lighter one (Gpu.start gave a host for the
