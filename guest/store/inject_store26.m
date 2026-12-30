@@ -8113,6 +8113,86 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 	}
 }
 
+#define RW_STORE_AUTH_DIAG_LOG "/private/var/tmp/store_auth_diag.log"
+#define RW_STORE_AUTH_DIAG_MAX_BYTES 16384u
+static bool
+rw_accountsd_auth_guard_try_enter(int64_t *remMsOut)
+{
+	int64_t now = rw_monotonic_ms();
+	pthread_mutex_lock(&g_auth_native_guard_mu);
+	bool ok = rw_auth_native_guard_allow(&g_auth_native_guard, now);
+	int64_t rem = (!ok && g_auth_native_guard.cooldown_until_ms > now)
+	    ? (g_auth_native_guard.cooldown_until_ms - now) : 0LL;
+	pthread_mutex_unlock(&g_auth_native_guard_mu);
+	if (remMsOut != NULL) {
+		*remMsOut = rem;
+	}
+	return ok;
+}
+
+static void
+rw_accountsd_auth_guard_record_outcome(long httpSt, unsigned long bodyLen,
+    long retryAfterSec, bool authOk)
+{
+	int64_t now = rw_monotonic_ms();
+	pthread_mutex_lock(&g_auth_native_guard_mu);
+	rw_auth_native_guard_record(&g_auth_native_guard, now, httpSt, bodyLen, retryAfterSec, authOk);
+	pthread_mutex_unlock(&g_auth_native_guard_mu);
+}
+
+static void
+rw_store_auth_diag_append(const char *line, size_t len)
+{
+	if (line == NULL || len == 0u || len > 1024u) {
+		return;
+	}
+	pthread_mutex_lock(&g_store_log_mu);
+	int fd = rw_open_retry(RW_STORE_AUTH_DIAG_LOG,
+	    O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		struct stat st;
+		if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+			if (geteuid() == 0 && st.st_uid == 0) {
+				(void)fchown(fd, 501, 501);
+			}
+			if (st.st_size >= (off_t)RW_STORE_AUTH_DIAG_MAX_BYTES) {
+				(void)ftruncate(fd, 0);
+			}
+			rw_write_all_fd(fd, line, len);
+		}
+		close(fd);
+	}
+	pthread_mutex_unlock(&g_store_log_mu);
+}
+
+static bool
+rw_accountsd_maybe_shortcircuit_auth(id req, id h2)
+{
+	int64_t remMs = 0LL;
+	if (rw_accountsd_auth_guard_try_enter(&remMs)) {
+		return false;
+	}
+	char line[256];
+	int n = snprintf(line, sizeof(line),
+	    "ts=%lld tag=cb_skip mode=guard path=/auth/v1/native http=0 dt_ms=0 rem_ms=%lld\n",
+	    (long long)time(NULL), (long long)remMs);
+	if (n > 0) {
+		size_t wlen = ((size_t)n >= sizeof(line)) ? (sizeof(line) - 1u) : (size_t)n;
+		rw_store_auth_diag_append(line, wlen);
+	}
+	(void)req;
+	if (h2 != nil) {
+		void (^origDone)(id, id) = [(void (^)(id, id))h2 copy];
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+			NSError *err = [NSError errorWithDomain:@"AMSErrorDomain"
+			                                   code:301
+			                               userInfo:@{ NSLocalizedDescriptionKey: @"auth_native storm cooldown active" }];
+			origDone(nil, err);
+		});
+	}
+	return true;
+}
+
 static void rw_dd_capture_request_headers(id req);
 static void rw_dd_capture_response_cookies(id result);
 
