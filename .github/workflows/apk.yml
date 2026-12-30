@@ -117,12 +117,6 @@ jobs:
           scripts/build-installer.sh
           scripts/build-store.sh
 
-      - name: Guest injection dylibs (lock / phone / locspoof / gpufix)
-        run: sh scripts/build-ultra-guest.sh
-          scripts/build-dns.sh
-          scripts/build-location.sh
-          scripts/build-hooks.sh
-          scripts/build-daemon.sh
       - name: CarPlay display encoder tests
         run: scripts/test-ftvc.sh
       - name: Metal bundles
@@ -339,6 +333,9 @@ jobs:
           else
             echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
           fi
+
+      - name: Guest injection dylibs (lock / phone / locspoof / gpufix)
+        run: sh scripts/build-ultra-guest.sh
 
       - name: APK
         id: apk
