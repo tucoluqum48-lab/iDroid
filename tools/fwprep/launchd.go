@@ -883,6 +883,7 @@ func anisettedJob() map[string]any {
 		"EnablePressuredExit": false,
 		"JetsamPriority":      100,
 		"ThrottleInterval":    1,
+		"StandardErrorPath":   "/private/var/tmp/redwood_anisetted.log",
 	}
 }
 // iDroid Ultra fork: the zero-VM NAC signing daemon (com.redwood.nacd, :19836).
