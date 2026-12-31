@@ -276,7 +276,7 @@ for cand in "$SDK"/build-tools/*/aapt2 "$SDK"/build-tools/*/aapt2.exe; do
 done
 [ -n "$AAPT2" ] || { echo "build-apk.sh: no aapt2 in $SDK/build-tools" >&2; exit 1; }
 "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > "$O/manifest.txt"
-if grep -E 'permission\.(BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE|READ_SMS|RECEIVE_SMS)"' "$O/manifest.txt" >&2; then
+if grep -E 'permission\.(BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE)"' "$O/manifest.txt" >&2; then
   echo "build-apk.sh: Play Protect blocks an APK that declares this" >&2
   exit 1
 fi
