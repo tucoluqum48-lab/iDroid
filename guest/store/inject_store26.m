@@ -12477,6 +12477,13 @@ hook_fa_fetch_start(id self, SEL _cmd, id handler)
 	orig_fa_fetch_start(self, _cmd, wrapped);
 }
 
+static id hook_ak_generate_login_code(id, SEL, NSError **);
+static id (*orig_ak_generate_login_code)(id, SEL, NSError **);
+static BOOL hook_acd_can_remove(id, SEL, id, id, NSError *__autoreleasing *);
+static BOOL (*orig_acd_can_remove)(id, SEL, id, id, NSError *__autoreleasing *);
+static BOOL hook_ak_should_process_push(id, SEL, id, id);
+static BOOL (*orig_ak_should_process_push)(id, SEL, id, id);
+
 static void
 rw_install_appstore_ui_hooks(void)
 {
@@ -15927,6 +15934,15 @@ hook_acd_can_remove(id self, SEL _cmd, id account, id store, NSError *__autorele
 }
 
 #define RW_SELF_2FA_DISABLE_PATH  "/private/var/hakios_sapd/disable_self_2fa"
+static NSData *
+rw_anisette_http_request(NSString *method, NSString *urlStr, NSString *contentType,
+    NSData *body, int64_t timeout_sec, size_t max_body, long *status_out)
+{
+	if (method == nil || urlStr == nil) return nil;
+	return rw_posix_loopback_http(method.UTF8String, urlStr.UTF8String,
+	    contentType != nil ? contentType.UTF8String : NULL, body, timeout_sec, max_body, status_out);
+}
+
 static inline __attribute__((unused)) bool
 rw_ak_login_code_url_build(const char *base_url, char *out, size_t cap)
 {
@@ -16027,16 +16043,9 @@ rw_fetch_login_code(uint32_t *out_code)
 	return rw_ak_login_code_validate(raw, out_code);
 }
 
-static NSData *
-rw_anisette_http_request(NSString *method, NSString *urlStr, NSString *contentType,
-    NSData *body, int64_t timeout_sec, size_t max_body, long *status_out)
-{
-	if (method == nil || urlStr == nil) return nil;
-	return rw_posix_loopback_http(method.UTF8String, urlStr.UTF8String,
-	    contentType != nil ? contentType.UTF8String : NULL, body, timeout_sec, max_body, status_out);
-}
 
 
+static uint32_t g_ak_codegen_log_cnt = 0;
 static id (*orig_ak_generate_login_code)(id, SEL, NSError **);
 static id
 hook_ak_generate_login_code(id self, SEL _cmd, NSError **errorOut)
