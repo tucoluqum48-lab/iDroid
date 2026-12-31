@@ -312,6 +312,7 @@ rw_auth_native_parse_mode(const char *raw, size_t len)
 	if (rw_ascii_streq_ci(tok, "fast")) return RW_AUTH_NATIVE_FAST;
 	if (rw_ascii_streq_ci(tok, "itunes-ua")) return RW_AUTH_NATIVE_ITUNES_UA;
 	if (rw_ascii_streq_ci(tok, "mac-pet")) return RW_AUTH_NATIVE_MAC_PET;
+	if (rw_ascii_streq_ci(tok, "mac-fast")) return RW_AUTH_NATIVE_MAC_PET;
 	if (rw_ascii_streq_ci(tok, "configurator")) return RW_AUTH_NATIVE_CONFIGURATOR;
 	return RW_AUTH_NATIVE_OFF;
 }
