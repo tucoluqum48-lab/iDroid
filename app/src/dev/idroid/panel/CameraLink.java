@@ -288,6 +288,7 @@ final class CameraLink implements Closeable {
                     try { peer.close(); } catch (IOException ignored) {}
                     break;
                 }
+                Log.i("iDroidCamera", "guest connected on camera.sock");
                 new Thread(() -> handleClient(peer), "camera-peer").start();
             }
         } finally {
@@ -308,6 +309,7 @@ final class CameraLink implements Closeable {
             socket.setSoTimeout(5000);
             InputStream in = new LocalSocketInput(socket.getInputStream());
             int mode = in.read();
+            Log.i("iDroidCamera", "client mode=" + mode + " pid=" + peerPid);
             if (mode == VideoEncoderLink.MODE_CAMERA_AVC
                     || mode == VideoEncoderLink.MODE_SCREEN_HEVC
                     || mode == VideoEncoderLink.MODE_CARPLAY_AVC) {
