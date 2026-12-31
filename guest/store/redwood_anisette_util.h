@@ -339,6 +339,30 @@ rw_auth_native_should_rewrite(
 	return mode;
 }
 
+static inline bool
+rw_auth_native_should_fallback_on_429(
+    rw_auth_native_mode_t eff_mode,
+    long http_status,
+    bool already_retried)
+{
+	return (eff_mode == RW_AUTH_NATIVE_FAST || eff_mode == RW_AUTH_NATIVE_MAC_PET) &&
+	    (http_status == 429L) && !already_retried;
+}
+
+static inline bool
+rw_auth_native_should_fallback_on_status(
+    rw_auth_native_mode_t eff_mode,
+    long http_status,
+    bool already_retried,
+    long retry_after_sec)
+{
+	if (already_retried || retry_after_sec > 0L) return false;
+	if (eff_mode == RW_AUTH_NATIVE_MAC_PET) {
+		return (http_status == 429L || http_status == 503L);
+	}
+	return (eff_mode == RW_AUTH_NATIVE_FAST) && (http_status == 429L);
+}
+
 #ifndef _WIN32
 static inline bool
 rw_auth_native_validate_stat(mode_t mode, uid_t uid, off_t size, uid_t expected_uid)
