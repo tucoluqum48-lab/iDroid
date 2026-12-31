@@ -106,5 +106,3 @@ Preserve-shared-exponent-words-in-tiled-RGB9E5-trans.patch
 Allow-a-waiting-tiled-fill-to-follow-a-materialized-.patch
 Runtime-bound-in-process-render-compilation-per-devi.patch
 Refresh-shader-API-and-runtime-records-for-the-rebas.patch
-air-read-old-style-alloca-without-an-explicit-type.patch
-air-read-STORE_OLD-store-without-explicit-types.patch
