@@ -835,6 +835,10 @@ public final class SettingsActivity extends Activity {
         ui.leadingRow(g, R.drawable.ic_ui_home_language, neutral,
                 getString(R.string.settings_language), AppLanguage.summary(this), null,
                 v -> go(Page.LANGUAGE));
+        ui.leadingRow(g, R.drawable.ic_ui_home_hardware, neutral,
+                "iDroid Ultra",
+                "强制 120 帧 · Root 增强 · 隐私绿点 · 手势盾 · 机型伪装", null,
+                v -> startActivity(new android.content.Intent(this, UltraActivity.class)));
         g = group(null);
         ui.leadingRow(g, R.drawable.ic_ui_home_diagnostics, neutral,
                 getString(R.string.settings_cat_support), null, null, v -> go(Page.SUPPORT));
