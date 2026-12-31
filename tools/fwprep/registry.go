@@ -1149,8 +1149,10 @@ func readDeviceTree(path string) (*dtNode, []byte, error) {
 var spoofedDeviceStrings = map[string]string{
 	"iPhone14,7\x00":                   "iPhone19,3\x00",
 	"iPhone14,5\x00":                   "iPhone19,3\x00",
+	"D27AP\x00":                        "D98AP\x00",
+	"D27\x00":                          "D98\x00",
 	"iPhone 14\x00":                    "iPhone 18 Pro Max\x00",
-	"D27AP\x00iPhone14,7\x00AppleARM\x00": "D27AP\x00iPhone19,3\x00AppleARM\x00",
+	"D27AP\x00iPhone14,7\x00AppleARM\x00": "D98AP\x00iPhone19,3\x00AppleARM\x00",
 }
 
 func spoofDeviceTree(n *dtNode) {
