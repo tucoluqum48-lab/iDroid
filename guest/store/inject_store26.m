@@ -12478,7 +12478,7 @@ hook_fa_fetch_start(id self, SEL _cmd, id handler)
 }
 
 static id hook_ak_generate_login_code(id, SEL, NSError **);
-static id (*orig_ak_generate_login_code)(id, SEL, NSError **);
+static id (*orig_ak_generate_login_code)(id, SEL, id, id);
 static BOOL hook_acd_can_remove(id, SEL, id, id, NSError *__autoreleasing *);
 static BOOL (*orig_acd_can_remove)(id, SEL, id, id, NSError *__autoreleasing *);
 static BOOL hook_ak_should_process_push(id, SEL, id, id);
@@ -12615,8 +12615,10 @@ install_store_hooks(void)
 	}
 	if (g_is_akd && !done_akd_codegen && objc_getClass("AKAppleIDCodeGenerator") != Nil) {
 		done_akd_codegen = true;
-		if (rw_hook_method("AKAppleIDCodeGenerator", "generateLoginCode:",
-		        true, (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code)) {
+		if (rw_hook_method("AKAppleIDCodeGenerator", "generateLoginCodeForAccount:withIncomingMessage:",
+		        true, (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code) ||
+		    rw_hook_method("AKAppleIDCodeGenerator", "generateLoginCodeForAccount:withIncomingMessage:",
+		        false, (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code)) {
 			rw_record_boot_hooks(RW_GRP_AK_APS, 1);
 		}
 	}
@@ -16046,17 +16048,14 @@ rw_fetch_login_code(uint32_t *out_code)
 
 
 static uint32_t g_ak_codegen_log_cnt = 0;
-static id (*orig_ak_generate_login_code)(id, SEL, NSError **);
+static id (*orig_ak_generate_login_code)(id, SEL, id, id);
 static id
-hook_ak_generate_login_code(id self, SEL _cmd, NSError **errorOut)
+hook_ak_generate_login_code(id self, SEL _cmd, id account, id incomingMessage)
 {
 	if (g_is_akd && rw_self_2fa_enabled()) {
 		uint32_t code = 0u;
 		if (rw_fetch_login_code(&code)) {
-			if (errorOut != NULL) {
-				*errorOut = nil;
-			}
-			if (__atomic_fetch_add(&g_ak_codegen_log_cnt, 1, __ATOMIC_RELAXED) < 16) {
+						if (__atomic_fetch_add(&g_ak_codegen_log_cnt, 1, __ATOMIC_RELAXED) < 16) {
 				rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode -> local ADI OK\n");
 			}
 			rw_gsa_diag_append("login_code", "akd/2fa/generate", "ok", 200, 1);
@@ -16067,8 +16066,8 @@ hook_ak_generate_login_code(id self, SEL _cmd, NSError **errorOut)
 		}
 		rw_gsa_diag_append("login_code", "akd/2fa/generate", "unavailable", 503, 0);
 	}
-	id (*orig_fn)(id, SEL, NSError **) = __atomic_load_n(&orig_ak_generate_login_code, __ATOMIC_ACQUIRE);
-	return orig_fn != NULL ? orig_fn(self, _cmd, errorOut) : nil;
+	id (*orig_fn)(id, SEL, id, id) = __atomic_load_n(&orig_ak_generate_login_code, __ATOMIC_ACQUIRE);
+	return orig_fn != NULL ? orig_fn(self, _cmd, account, incomingMessage) : nil;
 }
 
 static void (*orig_ak_add_anisette_hdrs)(id, SEL);
