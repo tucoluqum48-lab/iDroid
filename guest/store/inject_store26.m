@@ -2926,6 +2926,12 @@ rw_gsa_format_safe_path(const char *url, char *out, size_t cap)
 	}
 	const char *p = strstr(url, "://");
 	p = (p != NULL) ? (p + 3) : url;
+	/* Strip any RFC 3986 userinfo@ prefix (e.g. CoreDAV CDVURLWithUser) before logging. */
+	const char *auth_at = NULL;
+	for (const char *q = p; *q != '\0' && *q != '/' && *q != '?' && *q != '#'; q++) {
+		if (*q == '@') auth_at = q;
+	}
+	if (auth_at != NULL) p = auth_at + 1;
 	size_t n = 0u;
 	size_t lim = cap - 1u;
 	if (lim > 96u) {
