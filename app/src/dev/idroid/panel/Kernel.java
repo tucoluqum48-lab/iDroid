@@ -273,7 +273,7 @@ final class Kernel {
             // A safe boot leaves the Lock Screen off, so recovery is never behind a
             // passcode the user may not be able to type.
             boolean lockScreen = device == Device.PHONE && !safe
-                    && panelPrefs.getBoolean(LockScreen.LOCK_PREF, false);
+                    && LockStore.isEnabled(LockStore.guestRoot(c));
             if (device != Device.VISION)
                 GuestFiles.install(c, root, camera, packages, islandFill, lockScreen);
             syncAppliedSerial(home, bootSerial);
