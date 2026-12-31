@@ -35,9 +35,6 @@ import (
 // credentials or user-modified configs untouched.
 func ensureStorePaths(root string) error {
 	v := filepath.Join(root, "private/var")
-	if err := ensureStorePaths(root); err != nil {
-		return err
-	}
 	for _, d := range []string{"hakios_sapd/adi", "hakios/fairplay", "mobile/Library/ApplePushService"} {
 		if err := os.MkdirAll(filepath.Join(v, d), 0o755); err != nil {
 			return err
@@ -220,6 +217,9 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 		return prepareVisionServices(root)
 	}
 	if err := pruneLaunchdCache(root); err != nil {
+		return err
+	}
+	if err := ensureStorePaths(root); err != nil {
 		return err
 	}
 	if err := ensureOwnJobs(root); err != nil {
