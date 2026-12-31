@@ -127,6 +127,19 @@ fi
 # The Unicode data in ikernel (kernel/gen/unicode_names.inc).
 mkdir -p "$O/assets"
 { echo "== Unicode Character Database"; cat kernel/gen/UNICODE-LICENSE.txt; echo; } >> "$O/assets/NOTICES.txt"
+# App Store SAP signer (scripts/build-sapd.sh): packaged beside libgpuhost.so as libsapd.so.
+if [ -f build/android/sapd ]; then
+  mkdir -p "$O/lib/arm64-v8a" "$O/assets"
+  STRIP="$(dirname "$CC")/llvm-strip"
+  if [ -x "$STRIP" ]; then
+    "$STRIP" -o "$O/lib/arm64-v8a/libsapd.so" build/android/sapd
+  else
+    cp build/android/sapd "$O/lib/arm64-v8a/libsapd.so"
+  fi
+  cat tools/sapd/NOTICES.txt >> "$O/assets/NOTICES.txt"
+else
+  echo "build-apk.sh: no build/android/sapd: App Store Mescal/SAP signing unavailable"
+fi
 (cd "$O" && zip -q base.apk assets/NOTICES.txt)
 if [ -f build/camera/ISP.mediacapture ]; then
   mkdir -p "$O/assets/camera"
@@ -170,7 +183,17 @@ for daemon in build/guest-daemon/idroid-daemon \
               build/camera/idroid-camera-zoom.dylib \
               build/guest-installer/idroid-map-snapshot.dylib build/guest-installer/idroid-sensors.dylib \
               build/guest-installer/idroid-airdrop.dylib \
-              build/guest-installer/idroid-status-bar.dylib; do
+              build/guest-installer/idroid-status-bar.dylib \
+              build/guest-store/redwood_anisetted build/guest-store/redwood_fpdec \
+              build/guest-store/redwood_bio_ctl build/guest-store/libidroid_store.dylib \
+              build/guest-store/redwood_nacd \
+              build/assets/daemons/libidroid_lock.dylib \
+              build/assets/daemons/libidroid_phone.dylib \
+              build/assets/daemons/libidroid_photo.dylib \
+              build/assets/daemons/libidroid_locspoof.dylib \
+              build/assets/daemons/libidroid_haptic.dylib \
+              build/assets/daemons/libidroid_gpufix.dylib \
+              build/assets/daemons/idroid-inject.conf; do
   if [ -f "$daemon" ]; then
     cp "$daemon" "$O/assets/daemons/"
   else
