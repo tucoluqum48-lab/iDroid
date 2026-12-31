@@ -238,6 +238,20 @@ if [ -f build/guest-audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio ]; t
 else
   echo "build-apk.sh: no build/guest-audio-mac: macOS will have no sound device"
 fi
+# App Store SAP signer (scripts/build-sapd.sh): packaged beside libgpuhost.so as libsapd.so.
+if [ -f build/android/sapd ]; then
+  mkdir -p "$O/lib/arm64-v8a" "$O/assets"
+  STRIP="$(dirname "$CC")/llvm-strip"
+  if [ -x "$STRIP" ]; then
+    "$STRIP" -o "$O/lib/arm64-v8a/libsapd.so" build/android/sapd
+  else
+    cp build/android/sapd "$O/lib/arm64-v8a/libsapd.so"
+  fi
+  cat tools/sapd/NOTICES.txt >> "$O/assets/NOTICES.txt"
+  (cd "$O" && zip -q base.apk lib/arm64-v8a/libsapd.so assets/NOTICES.txt)
+else
+  echo "build-apk.sh: no build/android/sapd: App Store Mescal/SAP signing unavailable"
+fi
 # GuestFiles installs the unified daemon, helper dylibs in /usr/libexec, and hooks in /usr/lib.
 mkdir -p "$O/assets/daemons"
 for daemon in build/guest-daemon/idroid-daemon \
