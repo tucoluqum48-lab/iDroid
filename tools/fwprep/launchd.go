@@ -392,6 +392,7 @@ var accountServiceLabels = []string{
 //	EXC_CORPSE_NOTIFY are dropped. Its LaunchEvents is preserved because libxpc asserts on
 //	its declared XPC activities when stripped.
 var launchdReenabledLabels = append([]string{
+	"com.apple.familycircled",
 	"com.apple.osanalytics.osanalyticshelper",
 	"com.apple.fitcore",
 	"com.apple.passd",
