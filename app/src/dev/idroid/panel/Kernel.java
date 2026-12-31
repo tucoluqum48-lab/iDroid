@@ -402,6 +402,17 @@ final class Kernel {
             cmd.add("--serial");
             cmd.add(customSerial);
         }
+        if (device.ios()) {
+            String spoof = UltraPrefs.modelSpoof(c);
+            if (!"iPhone14,7".equals(spoof)) {
+                cmd.add("--spoof-model");
+                cmd.add(spoof);
+                cmd.add("--spoof-board");
+                cmd.add(UltraPrefs.modelBoard(spoof));
+                cmd.add("--spoof-target");
+                cmd.add(UltraPrefs.modelTarget(spoof));
+            }
+        }
         String repairKey = IconCache.REBUILD + device.model;
         boolean repair = IconCache.eligible(device.ios(), program, gpu, extra)
                 && panelPrefs.getBoolean(repairKey, false);
