@@ -20,7 +20,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v45\n"
+const launchdPruneVersion = "p1-2-v46\n"
 
 const callServicesLabel = "com.apple.telephonyutilities.callservicesd"
 
@@ -216,7 +216,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
 	"com.apple.ManagedSettingsAgent",
-	"com.apple.familycircled",
 	"com.apple.askpermissiond",
 	"com.apple.appmanagedfeaturesd",
 
@@ -401,6 +400,7 @@ var accountServiceLabels = []string{
 //	saturating MobileSMS and launchd until FrontBoard kills Messages at the 10 s scene-update
 //	watchdog. Starts strictly on demand (no RunAtLoad, KeepAlive, or LaunchEvents).
 var launchdReenabledLabels = append([]string{
+	"com.apple.familycircled",
 	callServicesLabel,
 	"com.apple.StatusKitAgent",
 	"com.apple.osanalytics.osanalyticshelper",
@@ -917,6 +917,39 @@ func daemonJob(takeDnssd bool) map[string]any {
 	return job
 }
 
+// iDroid Ultra fork: the anisetted daemon (Apple ID) run as its own job.
+const anisettedJobKey = "/System/Library/LaunchDaemons/com.redwood.anisetted.plist"
+
+func anisettedJob() map[string]any {
+	return map[string]any{
+		"Label":            "com.redwood.anisetted",
+		"ProgramArguments": []any{"/usr/libexec/redwood_anisetted"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        true,
+		"EnablePressuredExit": false,
+		"JetsamPriority":      100,
+		"ThrottleInterval":    1,
+		"StandardErrorPath":   "/private/var/tmp/redwood_anisetted.log",
+	}
+}
+const nacdJobKey = "/System/Library/LaunchDaemons/com.redwood.nacd.plist"
+
+func nacdJob() map[string]any {
+	return map[string]any{
+		"Label":               "com.redwood.nacd",
+		"ProgramArguments":    []any{"/usr/libexec/redwood_nacd", "--state-dir", "/private/var/hakios_sapd/nac", "--port", "19836"},
+		"UserName":            "root",
+		"RunAtLoad":           false,
+		"EnablePressuredExit": false,
+		"KeepAlive": map[string]any{
+			"PathState": map[string]any{"/private/var/hakios_sapd/anisette_url.txt": true},
+		},
+		"ThrottleInterval": 5,
+	}
+}
+
+
 func installerJob() map[string]any {
 	return map[string]any{
 		"Label":            "dev.idroid.installd",
@@ -1021,6 +1054,29 @@ func ensureOwnJobs(root string) error {
 // four legacy daemons (installd, dns, location, cellular) and takes over
 // com.apple.dnssd.service from mDNSResponder. Says whether anything changed.
 func ownJobs(root string, lds map[string]any) bool {
+	// iDroid Ultra fork: install the anisetted job whenever its binary is present.
+	if _, anisetteErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted")); anisetteErr == nil {
+		job := anisettedJob()
+		if !reflect.DeepEqual(lds[anisettedJobKey], job) {
+			changed = true
+		}
+		lds[anisettedJobKey] = job
+	} else if os.IsNotExist(anisetteErr) && lds[anisettedJobKey] != nil {
+		delete(lds, anisettedJobKey)
+		changed = true
+	}
+
+	if _, nacdErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_nacd")); nacdErr == nil {
+		job := nacdJob()
+		if !reflect.DeepEqual(lds[nacdJobKey], job) {
+			changed = true
+		}
+		lds[nacdJobKey] = job
+	} else if os.IsNotExist(nacdErr) && lds[nacdJobKey] != nil {
+		delete(lds, nacdJobKey)
+		changed = true
+	}
+
 	changed := false
 	mdns, _ := lds[mdnsJobKey].(map[string]any)
 	services, _ := mdns["MachServices"].(map[string]any)
