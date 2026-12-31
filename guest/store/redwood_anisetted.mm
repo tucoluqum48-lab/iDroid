@@ -5642,6 +5642,12 @@ handle_client(int cfd)
 		}
 		const char *method = method_str.c_str();
 		const char *path = path_str.c_str();
+		{
+			char line[300];
+			int ln = snprintf(line, sizeof(line), "[redwood_anisetted] req %s %s body=%zu\n",
+			    method, path, req_body.size());
+			if (ln > 0) (void)fwrite(line, 1u, (size_t)ln < sizeof(line) ? (size_t)ln : sizeof(line) - 1u, stderr);
+		}
 
 		if (strcmp(path, "/health") == 0) {
 			send_http_json(cfd, 200, "OK", g_state.build_health_json());
