@@ -3030,7 +3030,8 @@ rw_proc_wants_icloud_identity_align(const char *proc)
 	       strcmp(proc, "Preferences") == 0 ||
 	       strcmp(proc, "ind") == 0 ||
 	       strcmp(proc, "familycircled") == 0 ||
-	       strcmp(proc, "cloudd") == 0;
+	       strcmp(proc, "cloudd") == 0 ||
+	       strcmp(proc, "mstreamd") == 0;
 }
 
 /*
