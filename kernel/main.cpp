@@ -117,6 +117,9 @@ int main(int argc, char** argv) {
   }
   const char* root = nullptr;
   const char* device_model = nullptr;
+  const char* spoof_model_arg = nullptr;
+  const char* spoof_board_arg = nullptr;
+  const char* spoof_target_arg = nullptr;
   const char* display = nullptr;
   const char* gpu_record = nullptr;
   const char* gpu_host = nullptr;
@@ -168,6 +171,9 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--pid") && i + 1 < argc) first_pid = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--pacga-trap")) isa_compat::set_pacga_stubs(false);
     else if (!strcmp(argv[i], "--device-model") && i + 1 < argc) device_model = argv[++i];
+    else if (!strcmp(argv[i], "--spoof-model") && i + 1 < argc) spoof_model_arg = argv[++i];
+    else if (!strcmp(argv[i], "--spoof-board") && i + 1 < argc) spoof_board_arg = argv[++i];
+    else if (!strcmp(argv[i], "--spoof-target") && i + 1 < argc) spoof_target_arg = argv[++i];
     else if (!strcmp(argv[i], "--phone-display") && i + 1 < argc) display = argv[++i];
     else if (!strcmp(argv[i], "--dynamic-island") && i + 1 < argc) {
       const char* how = argv[++i];
@@ -294,6 +300,7 @@ int main(int argc, char** argv) {
     if (g_carplay) bluetooth::wireless_iap = true;
   }
   if (device_model && !identity::configure_device_model(device_model)) usage();
+  if (spoof_model_arg) identity::spoof_model(spoof_model_arg, spoof_board_arg, spoof_target_arg);
   if (display) {
     if (!identity::configure_display(display)) usage();
     // 和 --panel 共用显示时序更新，避免缩放后仍上报固件的原始尺寸。

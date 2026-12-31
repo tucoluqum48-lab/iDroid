@@ -27,6 +27,7 @@ struct Identity {
 
 // Optional iOS device model identifier override (e.g. "iPhone16,2", "iPad16,6") for this boot.
 bool configure_device_model(const char* model);
+void spoof_model(const char* model, const char* board, const char* target_type);
 bool model_overridden();
 // Drops MobileGestalt's cache when display geometry, Dynamic Island, or an active --device-model
 // override changes from the previous boot. Unmodified iPad boots are left untouched unless an

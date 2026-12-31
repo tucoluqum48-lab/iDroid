@@ -97,6 +97,16 @@ bool configure_device_model(const char* model) {
 
 bool model_overridden() { return g_model_overridden; }
 
+void spoof_model(const char* model, const char* board, const char* target_type) {
+  if (!model || !*model || strncmp(model, "iPhone", 6) != 0) return;
+  get();
+  set(g_id.machine, sizeof g_id.machine, model);
+  set(g_root_machine, sizeof g_root_machine, model);
+  g_model_overridden = true;
+  if (board && *board) set(g_id.board, sizeof g_id.board, board);
+  if (target_type && *target_type) set(g_id.target_type, sizeof g_id.target_type, target_type);
+}
+
 bool sync_mobilegestalt_mode(const char* root, unsigned width, unsigned height, bool dynamic_island) {
   if (!root || !ios()) return false;
   std::string d(root);
