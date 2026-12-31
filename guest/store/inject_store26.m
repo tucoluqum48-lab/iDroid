@@ -8130,6 +8130,422 @@ rw_accountsd_maybe_shortcircuit_auth(id req, id h2)
 	return true;
 }
 
+
+static inline __attribute__((unused)) bool
+rw_store_valid_storefront_str(const char *sf)
+{
+	if (sf == NULL) {
+		return false;
+	}
+	size_t n = strlen(sf);
+	if (n < 6u || n > 32u) {
+		return false;
+	}
+	if (!(sf[0] >= '0' && sf[0] <= '9')) {
+		return false;
+	}
+	size_t digits = 0u;
+	for (size_t i = 0u; i < n; i++) {
+		unsigned char c = (unsigned char)sf[i];
+		if (c >= '0' && c <= '9') {
+			digits++;
+		} else if (c != '-' && c != ',') {
+			return false;
+		}
+	}
+	return digits >= 6u;
+}
+
+/*
+ * Normalize macOS/desktop storefront format suffixes (",13", ",12") returned by
+ * /auth/v1/native/fast under mac-fast UA back to iOS (",29", or the same-country
+ * existing iOS format suffix >= 26 if provided in old_sf). Prevents
+ * 143480-2,29 <-> 143480-2,13 storefront ping-pong that invalidates AMSBag and
+ * triggers AppStore mid-purchase bootstrap restarts.
+ */
+static inline __attribute__((unused)) bool
+rw_store_normalize_ios_storefront(const char *new_sf, const char *old_sf, char *out, size_t cap)
+{
+	if (new_sf == NULL || out == NULL || cap < 16u) {
+		return false;
+	}
+	size_t country_len = 0u;
+	while (new_sf[country_len] >= '0' && new_sf[country_len] <= '9' && country_len < 8u) {
+		country_len++;
+	}
+	if (country_len != 6u) {
+		return false;
+	}
+	const char *comma = strchr(new_sf + country_len, ',');
+	if (comma == NULL) {
+		return false;
+	}
+	const char *p = new_sf + country_len;
+	if (p < comma) {
+		if (*p != '-') {
+			return false;
+		}
+		p++;
+		if (p == comma) {
+			return false;
+		}
+		while (p < comma) {
+			if (*p < '0' || *p > '9') {
+				return false;
+			}
+			p++;
+		}
+	}
+	const char *fmt_start = comma + 1;
+	size_t fmt_len = 0u;
+	while (fmt_start[fmt_len] >= '0' && fmt_start[fmt_len] <= '9' && fmt_len < 4u) {
+		fmt_len++;
+	}
+	if (fmt_len != 2u) {
+		return false;
+	}
+	const char *tail = fmt_start + fmt_len;
+	if (*tail != '\0' && *tail != ' ' && *tail != '\t') {
+		return false;
+	}
+	if (!((fmt_start[0] == '1' && fmt_start[1] == '3') ||
+	      (fmt_start[0] == '1' && fmt_start[1] == '2'))) {
+		return false;
+	}
+	char target_fmt[3] = { '2', '9', '\0' };
+	if (old_sf != NULL && strncmp(old_sf, new_sf, 6u) == 0 &&
+	    (old_sf[6] == '-' || old_sf[6] == ',')) {
+		const char *oc = strchr(old_sf + 6u, ',');
+		if (oc != NULL &&
+		    oc[1] >= '0' && oc[1] <= '9' &&
+		    oc[2] >= '0' && oc[2] <= '9' &&
+		    (oc[3] == '\0' || oc[3] == ' ' || oc[3] == '\t')) {
+			int ofmt = (oc[1] - '0') * 10 + (oc[2] - '0');
+			if (ofmt >= 26 && ofmt <= 99) {
+				target_fmt[0] = oc[1];
+				target_fmt[1] = oc[2];
+			}
+		}
+	}
+	size_t prefix_len = (size_t)(comma - new_sf);
+	size_t tail_len = strlen(tail);
+	if (prefix_len + 1u + 2u + tail_len + 1u > cap) {
+		return false;
+	}
+	memcpy(out, new_sf, prefix_len);
+	out[prefix_len] = ',';
+	out[prefix_len + 1u] = target_fmt[0];
+	out[prefix_len + 2u] = target_fmt[1];
+	memcpy(out + prefix_len + 3u, tail, tail_len + 1u);
+	return true;
+}
+
+/*
+ * Validate short-lived park guard JSON written by redwood_store_switch before
+ * deactivating an active iTunesStore account for multi-region sign-in.
+ */
+static inline __attribute__((unused)) bool
+rw_store_switch_park_guard_matches(const char *json, size_t len, const char *acct_id, int64_t now_unix)
+{
+	if (json == NULL || len < 20u || len > 512u || acct_id == NULL || now_unix <= 0LL) {
+		return false;
+	}
+	size_t id_want = strlen(acct_id);
+	if (id_want < 8u || id_want > 64u) {
+		return false;
+	}
+	for (size_t i = 0u; i < id_want; i++) {
+		unsigned char c = (unsigned char)acct_id[i];
+		bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+		    (c >= 'a' && c <= 'z') || c == '-';
+		if (!ok) {
+			return false;
+		}
+	}
+	char buf[520];
+	memcpy(buf, json, len);
+	buf[len] = '\0';
+
+	const char *id_key = strstr(buf, "\"id\":\"");
+	if (id_key == NULL) {
+		return false;
+	}
+	const char *id_val = id_key + 6;
+	const char *id_end = strchr(id_val, '"');
+	if (id_end == NULL || (size_t)(id_end - id_val) != id_want ||
+	    memcmp(id_val, acct_id, id_want) != 0) {
+		return false;
+	}
+	const char *exp_key = strstr(buf, "\"expires\":");
+	if (exp_key == NULL) {
+		return false;
+	}
+	const char *p = exp_key + 10;
+	while (*p == ' ' || *p == '\t') {
+		p++;
+	}
+	if (!(*p >= '0' && *p <= '9')) {
+		return false;
+	}
+	uint64_t exp_u = 0ULL;
+	size_t digits = 0u;
+	while (*p >= '0' && *p <= '9') {
+		if (digits >= 18u) {
+			return false;
+		}
+		exp_u = exp_u * 10ULL + (uint64_t)(*p - '0');
+		digits++;
+		p++;
+	}
+	int64_t exp_val = (int64_t)exp_u;
+	if (exp_val <= 0LL) {
+		return false;
+	}
+	if (now_unix > exp_val || (exp_val - now_unix) > 30LL) {
+		return false;
+	}
+	return true;
+}
+
+/*
+ * v7 Anisette loopback reliability & non-SEP no-orig-fallback helpers:
+ *   - Strict parser for http://127.0.0.1:<port>[/path[?query]] and http://localhost:<port>[/path[?query]]
+ *     used by the direct POSIX loopback HTTP/1.1 client (zero CFNetwork/NWPath -1009 / proxy interference).
+ *   - Bounded HTTP/1.1 response parser (status line + optional Content-Length, rejects Transfer-Encoding).
+ *   - Boot-aware connect retry (25x200ms=5s on background queue, 3x100ms on main thread) + short
+ *     loopback backoff (500..2000ms vs 2000..16000ms remote) + 25s last-good fallback cache.
+ *   - Strict no-orig-fallback guard: when anisette_url.txt is configured on non-SEP NX789J,
+ *     NEVER fall back to hardware AKADIProxy (which always emits -45017 -> -8025 -> -8001 -> RenewCredentials).
+ */
+static inline __attribute__((unused)) bool
+rw_anisette_parse_loopback_url(const char *url, uint16_t *port_out, char *path_out, size_t path_cap)
+{
+	if (port_out != NULL) *port_out = 0u;
+	if (path_out != NULL && path_cap > 0u) path_out[0] = '\0';
+	if (url == NULL || port_out == NULL || path_out == NULL || path_cap < 2u) {
+		return false;
+	}
+	static const char k_http[] = "http://";
+	for (size_t i = 0u; i < 7u; i++) {
+		if (url[i] == '\0' || rw_dd_ascii_tolower((unsigned char)url[i]) != (unsigned char)k_http[i]) {
+			return false;
+		}
+	}
+	const char *p = url + 7;
+	static const char k_ip[] = "127.0.0.1:";
+	static const char k_lh[] = "localhost:";
+	bool matched = false;
+	if (strncmp(p, k_ip, 10u) == 0) {
+		p += 10;
+		matched = true;
+	} else {
+		bool eq = true;
+		for (size_t i = 0u; i < 10u; i++) {
+			if (p[i] == '\0' || rw_dd_ascii_tolower((unsigned char)p[i]) != (unsigned char)k_lh[i]) {
+				eq = false;
+				break;
+			}
+		}
+		if (eq) {
+			p += 10;
+			matched = true;
+		}
+	}
+	if (!matched) {
+		return false;
+	}
+	uint32_t port = 0u;
+	size_t pdig = 0u;
+	while (*p >= '0' && *p <= '9') {
+		if (pdig >= 5u) {
+			return false;
+		}
+		port = port * 10u + (uint32_t)(*p - '0');
+		pdig++;
+		p++;
+	}
+	if (pdig == 0u || port == 0u || port > 65535u) {
+		return false;
+	}
+	if (*p == '\0') {
+		*port_out = (uint16_t)port;
+		path_out[0] = '/';
+		path_out[1] = '\0';
+		return true;
+	}
+	if (*p != '/') {
+		return false;
+	}
+	size_t plen = 0u;
+	while (p[plen] != '\0') {
+		unsigned char c = (unsigned char)p[plen];
+		if (c <= 0x20u || c >= 0x7fu || c == '#' || c == '\\' || plen + 1u >= path_cap) {
+			return false;
+		}
+		path_out[plen] = (char)c;
+		plen++;
+	}
+	path_out[plen] = '\0';
+	*port_out = (uint16_t)port;
+	return true;
+}
+
+static inline __attribute__((unused)) bool
+rw_http1_parse_response(const uint8_t *buf, size_t len, long *status_out,
+    size_t *body_off_out, size_t *body_len_out)
+{
+	if (status_out != NULL) *status_out = 0L;
+	if (body_off_out != NULL) *body_off_out = 0u;
+	if (body_len_out != NULL) *body_len_out = 0u;
+	if (buf == NULL || len < 16u) {
+		return false;
+	}
+	size_t hdr_end = 0u;
+	for (size_t i = 0u; i + 3u < len; i++) {
+		if (buf[i] == '\r' && buf[i + 1u] == '\n' &&
+		    buf[i + 2u] == '\r' && buf[i + 3u] == '\n') {
+			hdr_end = i + 4u;
+			break;
+		}
+	}
+	if (hdr_end < 16u) {
+		return false;
+	}
+	/* Parse HTTP/1.0 or HTTP/1.1 status line */
+	if (memcmp(buf, "HTTP/1.", 7u) != 0 || (buf[7] != '0' && buf[7] != '1') || buf[8] != ' ') {
+		return false;
+	}
+	size_t i = 9u;
+	while (i < hdr_end && buf[i] == ' ') i++;
+	if (i + 3u > hdr_end) {
+		return false;
+	}
+	long code = 0L;
+	for (size_t k = 0u; k < 3u; k++) {
+		uint8_t c = buf[i + k];
+		if (c < '0' || c > '9') {
+			return false;
+		}
+		code = code * 10L + (long)(c - '0');
+	}
+	if (code < 100L || code > 599L) {
+		return false;
+	}
+	if (i + 3u < hdr_end && buf[i + 3u] != ' ' && buf[i + 3u] != '\r' && buf[i + 3u] != '\n') {
+		return false;
+	}
+
+	/* Scan header lines for Content-Length and reject Transfer-Encoding */
+	bool has_cl = false;
+	size_t cl_val = 0u;
+	size_t pos = 0u;
+	while (pos + 1u < hdr_end && !(buf[pos] == '\r' && buf[pos + 1u] == '\n')) {
+		pos++;
+	}
+	if (pos + 2u > hdr_end) {
+		return false;
+	}
+	pos += 2u;
+	while (pos < hdr_end) {
+		size_t ls = pos;
+		while (pos + 1u < hdr_end && !(buf[pos] == '\r' && buf[pos + 1u] == '\n')) {
+			pos++;
+		}
+		size_t llen = pos - ls;
+		if (pos + 2u <= hdr_end) pos += 2u;
+		else break;
+		if (llen == 0u) break;
+
+		if (llen >= 18u) {
+			static const char k_te[] = "transfer-encoding:";
+			bool is_te = true;
+			for (size_t k = 0u; k < 18u; k++) {
+				if (rw_dd_ascii_tolower(buf[ls + k]) != (unsigned char)k_te[k]) {
+					is_te = false;
+					break;
+				}
+			}
+			if (is_te) {
+				return false;
+			}
+		}
+		if (llen >= 15u) {
+			static const char k_cl[] = "content-length:";
+			bool is_cl = true;
+			for (size_t k = 0u; k < 15u; k++) {
+				if (rw_dd_ascii_tolower(buf[ls + k]) != (unsigned char)k_cl[k]) {
+					is_cl = false;
+					break;
+				}
+			}
+			if (is_cl) {
+				size_t vp = ls + 15u;
+				size_t ve = ls + llen;
+				while (vp < ve && (buf[vp] == ' ' || buf[vp] == '\t')) vp++;
+				while (ve > vp && (buf[ve - 1u] == ' ' || buf[ve - 1u] == '\t')) ve--;
+				if (vp == ve) {
+					return false;
+				}
+				uint64_t val = 0ULL;
+				for (size_t k = vp; k < ve; k++) {
+					if (buf[k] < '0' || buf[k] > '9') {
+						return false;
+					}
+					uint64_t d = (uint64_t)(buf[k] - '0');
+					if (val > (UINT64_MAX - d) / 10ULL) {
+						return false;
+					}
+					val = val * 10ULL + d;
+				}
+				if (val > (uint64_t)(len - hdr_end)) {
+					return false;
+				}
+				if (has_cl && cl_val != (size_t)val) {
+					return false;
+				}
+				has_cl = true;
+				cl_val = (size_t)val;
+			}
+		}
+	}
+	size_t rem = len - hdr_end;
+	size_t blen = has_cl ? cl_val : rem;
+	if (status_out != NULL) *status_out = code;
+	if (body_off_out != NULL) *body_off_out = hdr_end;
+	if (body_len_out != NULL) *body_len_out = blen;
+	return true;
+}
+
+static inline __attribute__((unused)) bool
+rw_anisette_should_retry_connect_ex(bool is_loopback, long status, int attempt, bool is_main_thread)
+{
+	if (!is_loopback || status != 0L || attempt < 0) {
+		return false;
+	}
+	int max_retries = is_main_thread ? 3 : 25;
+	return attempt < max_retries;
+}
+
+static inline __attribute__((unused)) void
+rw_anisette_backoff_bounds(bool is_loopback, int64_t *base_ms_out, int64_t *max_ms_out)
+{
+	if (base_ms_out != NULL) *base_ms_out = is_loopback ? 500LL : 2000LL;
+	if (max_ms_out != NULL) *max_ms_out = is_loopback ? 2000LL : 16000LL;
+}
+
+static inline __attribute__((unused)) bool
+rw_anisette_should_fallback_to_orig(bool anisette_configured)
+{
+	return !anisette_configured;
+}
+
+static inline __attribute__((unused)) bool
+rw_anisette_fallback_cache_usable(int64_t cached_at_ms, int64_t now_ms, int64_t max_age_ms)
+{
+	return cached_at_ms > 0LL && max_age_ms > 0LL &&
+	       now_ms >= cached_at_ms && (now_ms - cached_at_ms) < max_age_ms;
+}
+
 static void rw_dd_capture_request_headers(id req);
 static void rw_dd_capture_response_cookies(id result);
 
