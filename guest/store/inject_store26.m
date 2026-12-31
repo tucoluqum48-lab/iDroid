@@ -12477,192 +12477,6 @@ hook_fa_fetch_start(id self, SEL _cmd, id handler)
 	orig_fa_fetch_start(self, _cmd, wrapped);
 }
 
-static inline __attribute__((unused)) bool
-rw_acd_should_allow_remove_override(const char *acct_type, const char *err_domain, long err_code)
-{
-	if (acct_type == NULL || err_domain == NULL) {
-		return false;
-	}
-	return strcmp(acct_type, "com.apple.account.AppleAccount") == 0 &&
-	       strcmp(err_domain, "com.apple.accounts") == 0 &&
-	       err_code == 17L;
-}
-
-static BOOL (*orig_acd_can_remove)(id, SEL, id, id, NSError *__autoreleasing *);
-static BOOL
-hook_acd_can_remove(id self, SEL _cmd, id account, id store, NSError *__autoreleasing *error)
-{
-	NSError *localErr = nil;
-	BOOL (*orig_fn)(id, SEL, id, id, NSError *__autoreleasing *) =
-	    __atomic_load_n(&orig_acd_can_remove, __ATOMIC_ACQUIRE);
-	BOOL ok = (orig_fn != NULL) ? orig_fn(self, _cmd, account, store, &localErr) : YES;
-	if (!ok && localErr != nil) {
-		const char *acctTypeC = NULL;
-		if (account != nil && [account respondsToSelector:sel_registerName("accountType")]) {
-			id at = ((id (*)(id, SEL))objc_msgSend)(account, sel_registerName("accountType"));
-			if (at != nil && [at respondsToSelector:sel_registerName("identifier")]) {
-				id ident = ((id (*)(id, SEL))objc_msgSend)(at, sel_registerName("identifier"));
-				if ([ident isKindOfClass:[NSString class]]) {
-					acctTypeC = [(NSString *)ident UTF8String];
-				}
-			}
-		}
-		const char *domC = (localErr.domain != nil) ? localErr.domain.UTF8String : NULL;
-		long code = (long)localErr.code;
-		if (rw_acd_should_allow_remove_override(acctTypeC, domC, code)) {
-			char dln[192];
-			int dn = snprintf(dln, sizeof(dln),
-			    "[%s] ACDAccountNotifier.canRemoveAccount override AppleAccount ACErrorDeniedByPlugin(17) -> YES\n",
-			    g_proc);
-			if (dn > 0) rw_gsa_diag_write_line(dln, (size_t)dn < sizeof(dln) ? (size_t)dn : sizeof(dln) - 1u);
-			if (error != NULL) {
-				*error = nil;
-			}
-			return YES;
-		}
-	}
-	if (error != NULL) {
-		*error = localErr;
-	}
-	return ok;
-}
-
-#define RW_SELF_2FA_DISABLE_PATH  "/private/var/hakios_sapd/disable_self_2fa"
-static inline __attribute__((unused)) bool
-rw_ak_login_code_url_build(const char *base_url, char *out, size_t cap)
-{
-	if (out != NULL && cap > 0u) out[0] = '\0';
-	if (base_url == NULL || out == NULL || cap < 32u) return false;
-	if (strncmp(base_url, "http://", 7u) != 0) return false;
-	const char *host = base_url + 7u;
-	bool is_lb = false;
-	if (strncmp(host, "127.0.0.1", 9u) == 0 &&
-	    (host[9] == ':' || host[9] == '/' || host[9] == '\0')) {
-		is_lb = true;
-	} else if (strncmp(host, "localhost", 9u) == 0 &&
-	    (host[9] == ':' || host[9] == '/' || host[9] == '\0')) {
-		is_lb = true;
-	} else if (strncmp(host, "[::1]", 5u) == 0 &&
-	    (host[5] == ':' || host[5] == '/' || host[5] == '\0')) {
-		is_lb = true;
-	}
-	if (!is_lb) return false;
-	const char *path_start = strchr(host, '/');
-	size_t prefix_len = path_start != NULL ? (size_t)(path_start - base_url) : strlen(base_url);
-	static const char k_ep[] = "/login_code";
-	const size_t ep_len = sizeof(k_ep) - 1u;
-	if (prefix_len == 0u || prefix_len + ep_len + 1u > cap) return false;
-	memcpy(out, base_url, prefix_len);
-	memcpy(out + prefix_len, k_ep, ep_len + 1u);
-	return true;
-}
-
-static inline __attribute__((unused)) bool
-rw_ak_login_code_validate(int64_t raw_val, uint32_t *out_code)
-{
-	if (out_code != NULL) *out_code = 0u;
-	if (raw_val < 0LL || raw_val > 999999LL) return false;
-	if (out_code != NULL) *out_code = (uint32_t)raw_val;
-	return true;
-}
-
-static bool
-rw_self_2fa_enabled(void)
-{
-	NSString *urlStr = rw_anisette_configured_url();
-	if (urlStr == nil || urlStr.UTF8String == NULL) {
-		return false;
-	}
-	if (!rw_anisette_is_loopback_url(urlStr.UTF8String)) {
-		return false;
-	}
-	return access(RW_SELF_2FA_DISABLE_PATH, F_OK) != 0;
-}
-
-static bool
-rw_fetch_login_code(uint32_t *out_code)
-{
-	if (out_code != NULL) *out_code = 0u;
-	if (out_code == NULL || t_in_anisette_fetch > 0) {
-		return false;
-	}
-	NSString *baseStr = rw_anisette_configured_url();
-	if (baseStr == nil || baseStr.UTF8String == NULL) {
-		return false;
-	}
-	char epBuf[360];
-	if (!rw_ak_login_code_url_build(baseStr.UTF8String, epBuf, sizeof(epBuf))) {
-		return false;
-	}
-	NSString *epStr = [NSString stringWithUTF8String:epBuf];
-	if (epStr == nil) {
-		return false;
-	}
-
-	bool is_main = (pthread_main_np() != 0);
-	t_in_anisette_fetch++;
-	long status = 0;
-	NSData *respData = nil;
-	for (int attempt = 0; ; attempt++) {
-		status = 0;
-		respData = rw_anisette_http_request(@"GET", epStr, nil, nil, 8, 4096u, &status);
-		if (!rw_anisette_should_retry_connect_ex(true, status, attempt, is_main)) {
-			break;
-		}
-		usleep(is_main ? 100000 : 200000);
-	}
-	t_in_anisette_fetch--;
-
-	if (status != 200 || respData == nil || respData.length == 0u) {
-		return false;
-	}
-	id parsed = [NSJSONSerialization JSONObjectWithData:respData options:0 error:nil];
-	if (![parsed isKindOfClass:[NSDictionary class]]) {
-		return false;
-	}
-	id codeObj = ((NSDictionary *)parsed)[@"code"];
-	if (![codeObj isKindOfClass:[NSNumber class]]) {
-		return false;
-	}
-	int64_t raw = [(NSNumber *)codeObj longLongValue];
-	return rw_ak_login_code_validate(raw, out_code);
-}
-
-static NSData *
-rw_anisette_http_request(NSString *method, NSString *urlStr, NSString *contentType,
-    NSData *body, int64_t timeout_sec, size_t max_body, long *status_out)
-{
-	if (method == nil || urlStr == nil) return nil;
-	return rw_posix_loopback_http(method.UTF8String, urlStr.UTF8String,
-	    contentType != nil ? contentType.UTF8String : NULL, body, timeout_sec, max_body, status_out);
-}
-
-
-static id (*orig_ak_generate_login_code)(id, SEL, NSError **);
-static id
-hook_ak_generate_login_code(id self, SEL _cmd, NSError **errorOut)
-{
-	if (g_is_akd && rw_self_2fa_enabled()) {
-		uint32_t code = 0u;
-		if (rw_fetch_login_code(&code)) {
-			if (errorOut != NULL) {
-				*errorOut = nil;
-			}
-			if (__atomic_fetch_add(&g_ak_codegen_log_cnt, 1, __ATOMIC_RELAXED) < 16) {
-				rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode -> local ADI OK\n");
-			}
-			rw_gsa_diag_append("login_code", "akd/2fa/generate", "ok", 200, 1);
-			return [NSNumber numberWithUnsignedInt:code];
-		}
-		if (__atomic_fetch_add(&g_ak_codegen_log_cnt, 1, __ATOMIC_RELAXED) < 16) {
-			rw_log("redwood_store[akd]: AKAppleIDCodeGenerator local /login_code unavailable, delegating to orig\n");
-		}
-		rw_gsa_diag_append("login_code", "akd/2fa/generate", "unavailable", 503, 0);
-	}
-	id (*orig_fn)(id, SEL, NSError **) = __atomic_load_n(&orig_ak_generate_login_code, __ATOMIC_ACQUIRE);
-	return orig_fn != NULL ? orig_fn(self, _cmd, errorOut) : nil;
-}
-
 static void
 rw_install_appstore_ui_hooks(void)
 {
@@ -16062,6 +15876,192 @@ rw_apply_gsa_identity_to_mreq(NSMutableURLRequest *mreq, NSDictionary *hdrs, con
 }
 
 /* NSMutableURLRequest (AuthKit) -ak_addAnisetteHeaders: injects paired MD/MD-M/RINFO/LU/SRL/Client-Info */
+static inline __attribute__((unused)) bool
+rw_acd_should_allow_remove_override(const char *acct_type, const char *err_domain, long err_code)
+{
+	if (acct_type == NULL || err_domain == NULL) {
+		return false;
+	}
+	return strcmp(acct_type, "com.apple.account.AppleAccount") == 0 &&
+	       strcmp(err_domain, "com.apple.accounts") == 0 &&
+	       err_code == 17L;
+}
+
+static BOOL (*orig_acd_can_remove)(id, SEL, id, id, NSError *__autoreleasing *);
+static BOOL
+hook_acd_can_remove(id self, SEL _cmd, id account, id store, NSError *__autoreleasing *error)
+{
+	NSError *localErr = nil;
+	BOOL (*orig_fn)(id, SEL, id, id, NSError *__autoreleasing *) =
+	    __atomic_load_n(&orig_acd_can_remove, __ATOMIC_ACQUIRE);
+	BOOL ok = (orig_fn != NULL) ? orig_fn(self, _cmd, account, store, &localErr) : YES;
+	if (!ok && localErr != nil) {
+		const char *acctTypeC = NULL;
+		if (account != nil && [account respondsToSelector:sel_registerName("accountType")]) {
+			id at = ((id (*)(id, SEL))objc_msgSend)(account, sel_registerName("accountType"));
+			if (at != nil && [at respondsToSelector:sel_registerName("identifier")]) {
+				id ident = ((id (*)(id, SEL))objc_msgSend)(at, sel_registerName("identifier"));
+				if ([ident isKindOfClass:[NSString class]]) {
+					acctTypeC = [(NSString *)ident UTF8String];
+				}
+			}
+		}
+		const char *domC = (localErr.domain != nil) ? localErr.domain.UTF8String : NULL;
+		long code = (long)localErr.code;
+		if (rw_acd_should_allow_remove_override(acctTypeC, domC, code)) {
+			char dln[192];
+			int dn = snprintf(dln, sizeof(dln),
+			    "[%s] ACDAccountNotifier.canRemoveAccount override AppleAccount ACErrorDeniedByPlugin(17) -> YES\n",
+			    g_proc);
+			if (dn > 0) rw_gsa_diag_write_line(dln, (size_t)dn < sizeof(dln) ? (size_t)dn : sizeof(dln) - 1u);
+			if (error != NULL) {
+				*error = nil;
+			}
+			return YES;
+		}
+	}
+	if (error != NULL) {
+		*error = localErr;
+	}
+	return ok;
+}
+
+#define RW_SELF_2FA_DISABLE_PATH  "/private/var/hakios_sapd/disable_self_2fa"
+static inline __attribute__((unused)) bool
+rw_ak_login_code_url_build(const char *base_url, char *out, size_t cap)
+{
+	if (out != NULL && cap > 0u) out[0] = '\0';
+	if (base_url == NULL || out == NULL || cap < 32u) return false;
+	if (strncmp(base_url, "http://", 7u) != 0) return false;
+	const char *host = base_url + 7u;
+	bool is_lb = false;
+	if (strncmp(host, "127.0.0.1", 9u) == 0 &&
+	    (host[9] == ':' || host[9] == '/' || host[9] == '\0')) {
+		is_lb = true;
+	} else if (strncmp(host, "localhost", 9u) == 0 &&
+	    (host[9] == ':' || host[9] == '/' || host[9] == '\0')) {
+		is_lb = true;
+	} else if (strncmp(host, "[::1]", 5u) == 0 &&
+	    (host[5] == ':' || host[5] == '/' || host[5] == '\0')) {
+		is_lb = true;
+	}
+	if (!is_lb) return false;
+	const char *path_start = strchr(host, '/');
+	size_t prefix_len = path_start != NULL ? (size_t)(path_start - base_url) : strlen(base_url);
+	static const char k_ep[] = "/login_code";
+	const size_t ep_len = sizeof(k_ep) - 1u;
+	if (prefix_len == 0u || prefix_len + ep_len + 1u > cap) return false;
+	memcpy(out, base_url, prefix_len);
+	memcpy(out + prefix_len, k_ep, ep_len + 1u);
+	return true;
+}
+
+static inline __attribute__((unused)) bool
+rw_ak_login_code_validate(int64_t raw_val, uint32_t *out_code)
+{
+	if (out_code != NULL) *out_code = 0u;
+	if (raw_val < 0LL || raw_val > 999999LL) return false;
+	if (out_code != NULL) *out_code = (uint32_t)raw_val;
+	return true;
+}
+
+static bool
+rw_self_2fa_enabled(void)
+{
+	NSString *urlStr = rw_anisette_configured_url();
+	if (urlStr == nil || urlStr.UTF8String == NULL) {
+		return false;
+	}
+	if (!rw_anisette_is_loopback_url(urlStr.UTF8String)) {
+		return false;
+	}
+	return access(RW_SELF_2FA_DISABLE_PATH, F_OK) != 0;
+}
+
+static bool
+rw_fetch_login_code(uint32_t *out_code)
+{
+	if (out_code != NULL) *out_code = 0u;
+	if (out_code == NULL || t_in_anisette_fetch > 0) {
+		return false;
+	}
+	NSString *baseStr = rw_anisette_configured_url();
+	if (baseStr == nil || baseStr.UTF8String == NULL) {
+		return false;
+	}
+	char epBuf[360];
+	if (!rw_ak_login_code_url_build(baseStr.UTF8String, epBuf, sizeof(epBuf))) {
+		return false;
+	}
+	NSString *epStr = [NSString stringWithUTF8String:epBuf];
+	if (epStr == nil) {
+		return false;
+	}
+
+	bool is_main = (pthread_main_np() != 0);
+	t_in_anisette_fetch++;
+	long status = 0;
+	NSData *respData = nil;
+	for (int attempt = 0; ; attempt++) {
+		status = 0;
+		respData = rw_anisette_http_request(@"GET", epStr, nil, nil, 8, 4096u, &status);
+		if (!rw_anisette_should_retry_connect_ex(true, status, attempt, is_main)) {
+			break;
+		}
+		usleep(is_main ? 100000 : 200000);
+	}
+	t_in_anisette_fetch--;
+
+	if (status != 200 || respData == nil || respData.length == 0u) {
+		return false;
+	}
+	id parsed = [NSJSONSerialization JSONObjectWithData:respData options:0 error:nil];
+	if (![parsed isKindOfClass:[NSDictionary class]]) {
+		return false;
+	}
+	id codeObj = ((NSDictionary *)parsed)[@"code"];
+	if (![codeObj isKindOfClass:[NSNumber class]]) {
+		return false;
+	}
+	int64_t raw = [(NSNumber *)codeObj longLongValue];
+	return rw_ak_login_code_validate(raw, out_code);
+}
+
+static NSData *
+rw_anisette_http_request(NSString *method, NSString *urlStr, NSString *contentType,
+    NSData *body, int64_t timeout_sec, size_t max_body, long *status_out)
+{
+	if (method == nil || urlStr == nil) return nil;
+	return rw_posix_loopback_http(method.UTF8String, urlStr.UTF8String,
+	    contentType != nil ? contentType.UTF8String : NULL, body, timeout_sec, max_body, status_out);
+}
+
+
+static id (*orig_ak_generate_login_code)(id, SEL, NSError **);
+static id
+hook_ak_generate_login_code(id self, SEL _cmd, NSError **errorOut)
+{
+	if (g_is_akd && rw_self_2fa_enabled()) {
+		uint32_t code = 0u;
+		if (rw_fetch_login_code(&code)) {
+			if (errorOut != NULL) {
+				*errorOut = nil;
+			}
+			if (__atomic_fetch_add(&g_ak_codegen_log_cnt, 1, __ATOMIC_RELAXED) < 16) {
+				rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode -> local ADI OK\n");
+			}
+			rw_gsa_diag_append("login_code", "akd/2fa/generate", "ok", 200, 1);
+			return [NSNumber numberWithUnsignedInt:code];
+		}
+		if (__atomic_fetch_add(&g_ak_codegen_log_cnt, 1, __ATOMIC_RELAXED) < 16) {
+			rw_log("redwood_store[akd]: AKAppleIDCodeGenerator local /login_code unavailable, delegating to orig\n");
+		}
+		rw_gsa_diag_append("login_code", "akd/2fa/generate", "unavailable", 503, 0);
+	}
+	id (*orig_fn)(id, SEL, NSError **) = __atomic_load_n(&orig_ak_generate_login_code, __ATOMIC_ACQUIRE);
+	return orig_fn != NULL ? orig_fn(self, _cmd, errorOut) : nil;
+}
+
 static void (*orig_ak_add_anisette_hdrs)(id, SEL);
 static void
 hook_ak_add_anisette_hdrs(id self, SEL _cmd)
