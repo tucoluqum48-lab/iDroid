@@ -385,7 +385,6 @@ var accountServiceLabels = []string{
 //	the daemon the app stays black. Nothing else asks for it: it starts when Fitness is opened
 //	(pruneLaunchdDocWith leaves out the service apsd would start it by at every boot).
 var launchdReenabledLabels = append([]string{
-	"com.apple.familycircled",
 	"com.apple.findmy.findmybeaconingd",
 	"com.apple.icloud.fmflocatord",
 	"com.apple.fitcore",
