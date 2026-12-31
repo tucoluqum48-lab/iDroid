@@ -12688,9 +12688,9 @@ install_store_hooks(void)
 	}
 	if (g_is_akd && !done_akd_codegen && objc_getClass("AKAppleIDCodeGenerator") != Nil) {
 		done_akd_codegen = true;
-		if (rw_hook_method("AKAppleIDCodeGenerator", "generateLoginCodeForAccount:withIncomingMessage:",
+		if (rw_hook_method("AKAppleIDCodeGenerator", "_generateLoginCodeForAccount:withIncomingMessage:",
 		        true, (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code) ||
-		    rw_hook_method("AKAppleIDCodeGenerator", "generateLoginCodeForAccount:withIncomingMessage:",
+		    rw_hook_method("AKAppleIDCodeGenerator", "_generateLoginCodeForAccount:withIncomingMessage:",
 		        false, (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code)) {
 			rw_record_boot_hooks(RW_GRP_AK_APS, 1);
 		}
