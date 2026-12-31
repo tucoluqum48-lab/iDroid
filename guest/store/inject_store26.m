@@ -15947,6 +15947,9 @@ rw_apply_gsa_identity_to_mreq(NSMutableURLRequest *mreq, NSDictionary *hdrs, con
 			if ([mreq valueForHTTPHeaderField:@"X-Client-UDID"] != nil) {
 				[mreq setValue:gsaDevId forHTTPHeaderField:@"X-Client-UDID"];
 			}
+			if ([mreq valueForHTTPHeaderField:@"X-Apple-Client-Info"] != nil) {
+				[mreq setValue:gsaCi forHTTPHeaderField:@"X-Apple-Client-Info"];
+			}
 		}
 		if (gsaLu.length > 0) {
 			[mreq setValue:gsaLu forHTTPHeaderField:@"X-Apple-I-MD-LU"];
