@@ -548,6 +548,10 @@ public class MainActivity extends Activity {
             root.addView(performance, overlayParams);
         }
         setContentView(root);
+        if (device.ios() && !watch) {
+            LockBridge.start(getApplicationContext());
+            HostLockSync.start(getApplicationContext());
+        }
         if (device == Device.PHONE && hasPip(this)) panel.onLayout(this::updatePip);
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
         applyImmersiveMode();
