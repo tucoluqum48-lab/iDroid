@@ -662,7 +662,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
     case 0xc02069d9u: return answer(uint64_t{1});  // SIOCGIFGENERATIONID
     case 0xc02069a0u: return answer(uint32_t{!lo && !wifi::carplay_link() && network_route().expensive()});  // SIOCGIFEXPENSIVE
     case 0xc020699fu: {  // SIOCGIFTYPE: IFT, family, subfamily (WIFI=3 when Wi-Fi bridge enabled)
-      uint32_t sub = (!lo && wifi::enabled()) ? 3u : 0u;
+      uint32_t sub = (!lo && (wifi::enabled() || network_route().functional_type() == 3)) ? 3u : 0u;
       uint32_t kind[] = {lo ? 24u : 6u, lo ? 1u : 2u, sub};
       return answer(kind);
     }

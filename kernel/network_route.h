@@ -20,13 +20,14 @@ struct NetworkRoute {
   bool expensive() const { return (flags & 0x60) == 0x60; }  // cost known and metered
   // Keep the Wi-Fi control plane while cellular carries the data path.
   int32_t media(bool wifi_bridge) const {
-    return wifi_bridge && functional_type() != 5 ? 0x80 : 0x20;
+    (void)wifi_bridge;
+    return functional_type() != 5 ? 0x80 : 0x20;
   }
   uint32_t functional_type() const {  // IFRTYPE_FUNCTIONAL_* in XNU bsd/net/if.h
     if (!(flags & 4)) return 0;
     switch (flags & (2 | 8 | 16)) {
       case 2: return 3;   // Wi-Fi
-      case 8: return 5;   // cellular
+      case 8: return 3;   // cellular, reported as Wi-Fi (Ultra)
       case 16: return 2;  // wired
       default: return 0;  // VPN or ambiguous transport
     }
