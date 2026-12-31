@@ -3094,6 +3094,72 @@ rw_url_is_icloud_host(const char *url)
 	const size_t suflen = sizeof(k_suf) - 1u;
 	return hlen > suflen && strcmp(host + (hlen - suflen), k_suf) == 0;
 }
+static inline __attribute__((unused)) bool
+rw_proc_is_dav_daemon(const char *proc)
+{
+	if (proc == NULL || proc[0] == '\0') {
+		return false;
+	}
+	return strcmp(proc, "dataaccessd") == 0 ||
+	       strcmp(proc, "calaccessd") == 0;
+}
+
+/* Strict HTTPS-only *.icloud.com matcher for CoreDAV daemons (dataaccessd /
+ * calaccessd), where -[CoreDAVTask performCoreDAVTask] rewrites URLs via
+ * CDVURLWithUser: into https://<percent-encoded-user>@pXX-contacts.icloud.com:443/...
+ * Allows at most one '@' in the authority with a password-free RFC 3986 userinfo
+ * (explicitly rejecting ':', second '@', empty userinfo, and lookalike hosts).
+ */
+static inline __attribute__((unused)) bool
+rw_url_is_icloud_dav_host(const char *url)
+{
+	if (url == NULL || url[0] == '\0') return false;
+	static const char k_https[] = "https://";
+	const size_t slen = sizeof(k_https) - 1u;
+	for (size_t i = 0u; i < slen; i++) {
+		if (url[i] == '\0' ||
+		    rw_dd_ascii_tolower((unsigned char)url[i]) != (unsigned char)k_https[i]) return false;
+	}
+	const char *p = url + slen;
+	const char *at = NULL;
+	size_t auth_len = 0u;
+	while (p[auth_len] != '\0' && p[auth_len] != '/' && p[auth_len] != '?') {
+		unsigned char c = (unsigned char)p[auth_len];
+		if (auth_len >= 384u || c <= 0x20u || c >= 0x7fu || c == '\\' || c == '#') return false;
+		if (c == '@') {
+			if (at != NULL) return false;
+			at = p + auth_len;
+		}
+		auth_len++;
+	}
+	if (at == NULL) return rw_url_is_icloud_host(url);
+	size_t ulen = (size_t)(at - p);
+	if (ulen == 0u || ulen > 256u) return false;
+	for (size_t i = 0u; i < ulen; i++) {
+		unsigned char c = (unsigned char)p[i];
+		bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		          (c >= '0' && c <= '9') || c == '.' || c == '-' ||
+		          c == '_' || c == '~' || c == '%' || c == '+' ||
+		          c == '!' || c == '$' || c == '&' || c == '\'' ||
+		          c == '(' || c == ')' || c == '*' || c == ',' ||
+		          c == ';' || c == '=';
+		if (!ok) return false;
+	}
+	const char *after = at + 1;
+	size_t after_len = strlen(after);
+	if (after_len == 0u || after_len > 2040u) return false;
+	char stripped[2064];
+	memcpy(stripped, k_https, slen);
+	memcpy(stripped + slen, after, after_len + 1u);
+	return rw_url_is_icloud_host(stripped);
+}
+
+static inline __attribute__((unused)) bool
+rw_url_is_icloud_host_for_proc(const char *proc, const char *url)
+{
+	if (rw_proc_is_dav_daemon(proc)) return rw_url_is_icloud_dav_host(url);
+	return rw_url_is_icloud_host(url);
+}
 
 static inline __attribute__((unused)) bool
 rw_url_is_aa_login_delegates(const char *url)
@@ -15828,7 +15894,7 @@ rw_url_wants_aligned_identity(const char *url)
 	if (rw_url_is_gsa_host(url)) {
 		return true;
 	}
-	return rw_proc_wants_icloud_identity_align(g_proc) && rw_url_is_icloud_host(url);
+	return rw_proc_wants_icloud_identity_align(g_proc) && rw_url_is_icloud_host_for_proc(g_proc, url);
 }
 
 static uint32_t g_icloud_align_log_cnt = 0u;
@@ -15843,7 +15909,7 @@ rw_apply_gsa_identity_to_mreq(NSMutableURLRequest *mreq, NSDictionary *hdrs, con
 	if (reqUrlStr == nil || !rw_url_wants_aligned_identity(reqUrlStr.UTF8String)) {
 		return;
 	}
-	bool isIcloud = rw_url_is_icloud_host(reqUrlStr.UTF8String);
+	bool isIcloud = rw_url_is_icloud_host_for_proc(g_proc, reqUrlStr.UTF8String);
 	NSString *gsaCi = nil;
 	NSString *gsaDevId = nil;
 	NSString *gsaLu = nil;
@@ -16148,7 +16214,11 @@ hook_ak_add_client_info_hdr(id self, SEL _cmd)
 			NSString *gsaCi = nil;
 			if (rw_get_cached_gsa_identity(&gsaCi, NULL, NULL) && gsaCi.length > 0) {
 				[mreq setValue:gsaCi forHTTPHeaderField:@"X-MMe-Client-Info"];
-				if (!rw_url_is_icloud_host(reqUrlStr.UTF8String) ||
+				bool isIcloud = rw_url_is_icloud_host_for_proc(g_proc, reqUrlStr.UTF8String);
+				if (isIcloud && [mreq valueForHTTPHeaderField:@"X-Apple-Client-Info"] != nil) {
+					[mreq setValue:gsaCi forHTTPHeaderField:@"X-Apple-Client-Info"];
+				}
+				if (!isIcloud ||
 				    __atomic_fetch_add(&g_icloud_align_log_cnt, 1u, __ATOMIC_RELAXED) < 20u) {
 					rw_gsa_diag_append("ak_addClientInfo", reqUrlStr.UTF8String, NULL, 0, 1);
 				}
@@ -16187,7 +16257,7 @@ hook_ak_add_prov_udid_hdr(id self, SEL _cmd)
 			NSString *gsaDevId = nil;
 			if (rw_get_cached_gsa_identity(NULL, &gsaDevId, NULL) && gsaDevId.length > 0) {
 				[mreq setValue:gsaDevId forHTTPHeaderField:@"X-Apple-I-Provisioning-Device-Id"];
-				if (!rw_url_is_icloud_host(reqUrlStr.UTF8String) ||
+				if (!rw_url_is_icloud_host_for_proc(g_proc, reqUrlStr.UTF8String) ||
 				    __atomic_fetch_add(&g_icloud_align_log_cnt, 1u, __ATOMIC_RELAXED) < 20u) {
 					rw_gsa_diag_append("ak_addProvUDID", reqUrlStr.UTF8String, NULL, 0, 1);
 				}
