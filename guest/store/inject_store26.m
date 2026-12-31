@@ -12551,7 +12551,7 @@ hook_fa_fetch_start(id self, SEL _cmd, id handler)
 	orig_fa_fetch_start(self, _cmd, wrapped);
 }
 
-static id hook_ak_generate_login_code(id, SEL, NSError **);
+static id hook_ak_generate_login_code(id, SEL, id, id);
 static id (*orig_ak_generate_login_code)(id, SEL, id, id);
 static BOOL hook_acd_can_remove(id, SEL, id, id, NSError *__autoreleasing *);
 static BOOL (*orig_acd_can_remove)(id, SEL, id, id, NSError *__autoreleasing *);
