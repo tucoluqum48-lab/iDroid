@@ -142,7 +142,39 @@ func cameraCmd(args []string) error {
 			return err
 		}
 	}
+	if err = mirrorCameraProfileForSpoof(root); err != nil {
+		return err
+	}
 	return publishCameraServices(filepath.Join(root, registryDir, registryFile))
+}
+
+// mirrorCameraProfileForSpoof: the Ultra model spoof rewrites target-type D27
+// to D98; CMCapture.framework looks up its capture profile under the
+// target-type directory, so mirror the D27 directory to D98 to keep the
+// camera working with the spoofed target-type.
+func mirrorCameraProfileForSpoof(root string) error {
+	srcDir := filepath.Join(root, "System/Library/PrivateFrameworks/CMCapture.framework/D27")
+	dstDir := filepath.Join(root, "System/Library/PrivateFrameworks/CMCapture.framework/D98")
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return nil
+	}
+	if err := os.MkdirAll(dstDir, 0755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(srcDir, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := writeCameraFile(filepath.Join(dstDir, e.Name()), b); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic bool) ([]byte, error) {
