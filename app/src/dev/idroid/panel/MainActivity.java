@@ -623,6 +623,24 @@ public class MainActivity extends Activity {
             root.addView(performance, overlayParams);
         }
         setContentView(root);
+        if (device.ios() && !watch) {
+            LockBridge.start(getApplicationContext());
+            HostLockSync.start(getApplicationContext());
+        }
+        if (UltraPrefs.prefs(this).getBoolean("apply_on_boot", true)) {
+            final android.content.Context appCtx = getApplicationContext();
+            new Thread(() -> {
+                try { UltraRoot.applyAll(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "boot apply", e); }
+                try { UltraRelay.start(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "relay start", e); }
+                try { AppleLink.start(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "apple link start", e); }
+                try { StoreAuto.maybeAuto(appCtx); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "store auto", e); }
+            }, "ultra-boot-apply").start();
+        }
+        try { PhoneBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "phone bridge", e); }
+        try { CommBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "comm bridge", e); }
+        try { NotificationBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "notify bridge", e); }
+        try { HostControls.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "host controls", e); }
+        try { GalleryBridge.start(getApplicationContext()); } catch (Throwable e) { android.util.Log.w("iDroidUltra", "gallery bridge", e); }
         if (device == Device.PHONE && hasPip(this)) panel.onLayout(this::updatePip);
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
         applyImmersiveMode();
