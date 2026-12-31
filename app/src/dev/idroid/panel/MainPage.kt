@@ -29,6 +29,9 @@ internal class MainPage(a: SettingsActivity) : SettingsPage(a) {
             page(Pages.LANGUAGE, AppLanguage.summary(a)),
         )),
         Section(listOfNotNull(page(Pages.SUPPORT), page(Pages.ABOUT, UpdateCheck.currentVersion(a)))),
+        Section(listOf(RowItem(
+            "iDroid Ultra", "强制 120 帧 · Root 增强 · 隐私绿点 · 手势盾 · 机型伪装", mark = Mark.NEXT,
+        ) { a.startActivity(android.content.Intent(a, UltraActivity::class.java)) })),
         Section(listOf(action(
             R.string.settings_shutdown_all, "kill stop power off 关机 停止 结束进程", danger = true, onClick = a::shutDownAll,
         ))),
