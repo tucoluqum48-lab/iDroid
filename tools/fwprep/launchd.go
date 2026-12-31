@@ -909,6 +909,7 @@ func anisettedJob() map[string]any {
 		"EnablePressuredExit": false,
 		"JetsamPriority":      100,
 		"ThrottleInterval":    1,
+		"StandardErrorPath":   "/private/var/tmp/redwood_anisetted.log",
 	}
 }
 const nacdJobKey = "/System/Library/LaunchDaemons/com.redwood.nacd.plist"
