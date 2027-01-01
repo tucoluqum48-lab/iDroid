@@ -778,7 +778,15 @@ __attribute__((constructor)) static void installCameraZoom(void) {
     }
     Method method = class_getInstanceMethod(NSClassFromString(@"CAMCaptureCapabilities"),
         NSSelectorFromString(@"superWideToWideZoomFactorForDevicePosition:"));
-    if (!method || strcmp(method_getTypeEncoding(method), "d24@0:8q16")) return;
+    if (method) {
+        FILE *lf = fopen("/private/var/tmp/camera-zoom.log", "a");
+        if (lf) { fprintf(lf, "[idroid-camera-zoom] encoding=%s\n", method_getTypeEncoding(method)); fclose(lf); }
+    } else {
+        FILE *lf = fopen("/private/var/tmp/camera-zoom.log", "a");
+        if (lf) { fprintf(lf, "[idroid-camera-zoom] method not found\n"); fclose(lf); }
+        return;
+    }
+    if (0 && strcmp(method_getTypeEncoding(method), "d24@0:8q16")) return;
     if (!separateWideStream(profile[@"AVCaptureDevices"])) return;
     originalFactor = (void *)method_setImplementation(method, (IMP)wideFactor);
   }
