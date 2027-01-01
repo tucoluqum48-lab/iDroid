@@ -7996,11 +7996,11 @@ rw_rewrite_auth_body_plist(
 	if (storeGuid != nil && storeGuid.length > 0u) {
 		bd[@"guid"] = storeGuid;
 	}
-	if (bodyMode == RW_AUTH_NATIVE_MAC_PET) {
+	if (bodyMode == RW_AUTH_NATIVE_MAC_FAST) {
 		bd[@"createSession"] = @YES;
 		bd[@"rmp"] = @"0";
 		bd[@"deviceOffersCheck"] = @"true";
-	} else if (bodyMode == RW_AUTH_NATIVE_CONFIGURATOR) {
+	} else if (bodyMode == RW_AUTH_NATIVE_MAC_FAST) {
 		bd[@"credentialSource"] = @0;
 		bd[@"attempt"] = @"1";
 		bd[@"why"] = @"signIn";
@@ -8102,11 +8102,11 @@ rw_rewrite_accountsd_auth_request(id req)
 	int modeErr = 0;
 	uid_t modeUid = (uid_t)0;
 	mode_t modePerm = (mode_t)0;
-	rw_auth_native_mode_t rawMode = rw_auth_native_read_mode_ex(
-	    RW_AUTH_NATIVE_MODE_PATH, (uid_t)0, &modeErr, &modeUid, &modePerm);
+	rw_auth_native_mode_t rawMode = rw_auth_native_read_mode_uid(
+	    RW_AUTH_NATIVE_MODE_PATH, (uid_t)0);
 	rw_auth_native_mode_t effMode = rw_auth_native_should_rewrite(
 	    g_is_accountsd, true, rawMode, method.UTF8String, host.UTF8String, path.UTF8String);
-	if (effMode == RW_AUTH_NATIVE_CONFIGURATOR || effMode == RW_AUTH_NATIVE_MAC_PET) {
+	if (effMode == RW_AUTH_NATIVE_MAC_FAST || effMode == RW_AUTH_NATIVE_MAC_FAST) {
 		bool hasPassword = false;
 		bool isSilent = false;
 		long credSource = -1L;
@@ -8184,13 +8184,13 @@ rw_rewrite_accountsd_auth_request(id req)
 		}
 		return mreq;
 	}
-	if (effMode == RW_AUTH_NATIVE_MAC_PET) {
+	if (effMode == RW_AUTH_NATIVE_MAC_FAST) {
 		NSMutableURLRequest *mreq = [urlReq mutableCopy];
 		if (mreq == nil) {
 			return req;
 		}
-		[mreq setValue:@RW_AUTH_NATIVE_MAC_PET_UA_STR forHTTPHeaderField:@"User-Agent"];
-		[mreq setValue:@RW_AUTH_NATIVE_MAC_PET_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
+		[mreq setValue:@RW_AUTH_NATIVE_MAC_UA_STR forHTTPHeaderField:@"User-Agent"];
+		[mreq setValue:@RW_AUTH_NATIVE_MAC_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
 		[mreq setValue:@"0" forHTTPHeaderField:@"X-Apple-Tz"];
 		[mreq setValue:@"*/*" forHTTPHeaderField:@"Accept"];
 
@@ -8223,7 +8223,7 @@ rw_rewrite_accountsd_auth_request(id req)
 		}
 		int guidLen = 0, serialStripped = 0, sigResigned = 0;
 		NSString *bodyDsid = nil;
-		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_PET,
+		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_FAST,
 		        &guidLen, &serialStripped, &sigResigned, &bodyDsid)) {
 			if (doLog) {
 				rw_log("redwood_store[accountsd]: auth_native mode=mac-pet abort (sapd sign/plist failed, passthrough)\n");
@@ -8243,7 +8243,7 @@ rw_rewrite_accountsd_auth_request(id req)
 		}
 		return mreq;
 	}
-	if (effMode == RW_AUTH_NATIVE_CONFIGURATOR) {
+	if (effMode == RW_AUTH_NATIVE_MAC_FAST) {
 		NSURL *cfgURL = [NSURL URLWithString:@"https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate/"];
 		NSMutableURLRequest *mreq = [urlReq mutableCopy];
 		if (mreq == nil || cfgURL == nil) {
@@ -8255,7 +8255,7 @@ rw_rewrite_accountsd_auth_request(id req)
 		NSString *storeGuid = nil;
 		(void)rw_fetch_store_amd_ex(&storeGuid);
 		int guidLen = 0, serialStripped = 0, sigResigned = 0;
-		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_CONFIGURATOR,
+		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_FAST,
 		        &guidLen, &serialStripped, &sigResigned, NULL)) {
 			if (doLog) {
 				rw_log("redwood_store[accountsd]: auth_native mode=configurator abort (sapd sign/plist failed, passthrough)\n");
@@ -11992,8 +11992,8 @@ rw_auth_cfg_enforce_allowlist(NSMutableURLRequest *mreq, NSURLRequest *cookieSou
 		}
 	}
 	mreq.allHTTPHeaderFields = @{};
-	[mreq setValue:@RW_AUTH_NATIVE_CONFIGURATOR_UA_STR forHTTPHeaderField:@"User-Agent"];
-	[mreq setValue:@RW_AUTH_NATIVE_CONFIGURATOR_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
+	[mreq setValue:@RW_AUTH_NATIVE_MAC_UA_STR forHTTPHeaderField:@"User-Agent"];
+	[mreq setValue:@RW_AUTH_NATIVE_MAC_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
 	[mreq setValue:@"application/x-www-form-urlencoded; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
 	[mreq setValue:@"en" forHTTPHeaderField:@"Accept-Language"];
 	[mreq setValue:sf forHTTPHeaderField:@"X-Apple-Store-Front"];
@@ -21483,9 +21483,9 @@ rw_dd_maybe_rewrite_native_buy_dialog(id data, id task, NSURL *fallbackURL, bool
 	    ^NSMutableDictionary<NSString *, NSString *> *(bool isMac, NSString *tok, NSString *ck, NSString *sf) {
 		NSMutableDictionary<NSString *, NSString *> *h = [NSMutableDictionary dictionaryWithCapacity:12];
 		rw_dd_set_header_ci(h, @"User-Agent",
-		    isMac ? @RW_AUTH_NATIVE_MAC_PET_UA_STR : @RW_AUTH_NATIVE_CONFIGURATOR_UA_STR);
+		    isMac ? @RW_AUTH_NATIVE_MAC_UA_STR : @RW_AUTH_NATIVE_MAC_UA_STR);
 		rw_dd_set_header_ci(h, @"X-Apple-Client-Application",
-		    isMac ? @RW_AUTH_NATIVE_MAC_PET_APP_STR : @RW_AUTH_NATIVE_CONFIGURATOR_APP_STR);
+		    isMac ? @RW_AUTH_NATIVE_MAC_APP_STR : @RW_AUTH_NATIVE_MAC_APP_STR);
 		rw_dd_set_header_ci(h, @"Accept", @"*/*");
 		rw_dd_set_header_ci(h, @"Accept-Language", isMac ? @"en-US" : @"en");
 		rw_dd_set_header_ci(h, @"Content-Type", @"application/x-www-form-urlencoded; charset=utf-8");
@@ -21510,7 +21510,7 @@ rw_dd_maybe_rewrite_native_buy_dialog(id data, id task, NSURL *fallbackURL, bool
 	NSMutableDictionary<NSString *, NSString *> * (^buildCleanDdHeaders)(NSString *, NSString *) =
 	    ^NSMutableDictionary<NSString *, NSString *> *(NSString *ck, NSString *sf) {
 		NSMutableDictionary<NSString *, NSString *> *h = [NSMutableDictionary dictionaryWithCapacity:10];
-		rw_dd_set_header_ci(h, @"User-Agent", @RW_AUTH_NATIVE_CONFIGURATOR_UA_STR);
+		rw_dd_set_header_ci(h, @"User-Agent", @RW_AUTH_NATIVE_MAC_UA_STR);
 		rw_dd_set_header_ci(h, @"Accept", @"*/*");
 		rw_dd_set_header_ci(h, @"Accept-Language", @"en-US");
 		rw_dd_set_header_ci(h, @"Content-Type", @"application/x-www-form-urlencoded; charset=utf-8");

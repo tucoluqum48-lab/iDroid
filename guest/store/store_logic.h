@@ -449,8 +449,7 @@ rw_auth_native_mode_label(int mode)
 	case 0: return "off";
 	case 1: return "fast";
 	case 2: return "itunes-ua";
-	case 3: return "mac-pet";
-	case 4: return "configurator";
+	case 3: return "mac-fast";
 	default: return "unknown";
 	}
 }
@@ -706,14 +705,6 @@ rw_auth_native_select_mode(
 	}
 	int eff = rw_auth_native_resolve_effective_mode(
 	    raw_mode, has_password, is_silent, cred_source, downgraded_out);
-	/* mac-pet (3) promoted to configurator (4) for interactive password logins
-	 * (cs 0 = amsaccountsd AMSAuthenticateTask, 2 = iOS 27 AMSUIAuthenticateTask). */
-	if (eff == 3 && rw_auth_native_configurator_allowed(has_password, is_silent, cred_source)) {
-		if (promoted_out != NULL) {
-			*promoted_out = true;
-		}
-		return 4;
-	}
 	return eff;
 }
 
