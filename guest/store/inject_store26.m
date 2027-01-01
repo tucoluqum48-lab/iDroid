@@ -99,6 +99,7 @@ static bool g_storefront_synced = false;
 static bool g_is_appstore = false;
 static bool g_is_appstored = false;
 
+static void rw_log(const char *fmt, ...);
 static uint32_t g_ani_fail_log_cnt = 0u;
 static NSError *
 rw_anisette_unavailable_error(void)
