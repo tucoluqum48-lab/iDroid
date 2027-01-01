@@ -8008,7 +8008,7 @@ rw_rewrite_auth_body_plist(
 		bd[@"rmp"] = @"0";
 		bd[@"deviceOffersCheck"] = @"true";
 		bd[@"isSilentAuthentication"] = @NO;
-		bd[@"passwordSettings"] = @{ @"free": @"always", @"paid": @"always" };
+		bd[@"passwordSettings"] = @{ @"free": @"never", @"paid": @"after15Minutes" };
 	}
 	id gv = bd[@"guid"];
 	int glen = [gv isKindOfClass:[NSString class]] ? (int)[(NSString *)gv length] : 0;
