@@ -8033,21 +8033,59 @@ static NSData *rw_auto_enroll_post(NSString *urlStr, NSData *body, long *stOut)
 	return d;
 }
 static inline __attribute__((unused)) bool
-rw_fp_should_auto_enroll(
+rw_fp_dsid_set_contains(const uint64_t *slots, size_t cap, uint64_t dsid)
+{
+	if (slots == NULL || cap == 0u || dsid == 0ULL) {
+		return false;
+	}
+	for (size_t i = 0u; i < cap; i++) {
+		if (slots[i] == dsid) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static inline __attribute__((unused)) bool
+rw_fp_dsid_set_add(uint64_t *slots, size_t cap, uint64_t dsid)
+{
+	if (slots == NULL || cap == 0u || dsid == 0ULL) {
+		return false;
+	}
+	for (size_t i = 0u; i < cap; i++) {
+		if (slots[i] == dsid) {
+			return true;
+		}
+	}
+	for (size_t i = 0u; i < cap; i++) {
+		if (slots[i] == 0ULL) {
+			slots[i] = dsid;
+			return true;
+		}
+	}
+	for (size_t i = 1u; i < cap; i++) {
+		slots[i - 1u] = slots[i];
+	}
+	slots[cap - 1u] = dsid;
+	return true;
+}
+
+static inline __attribute__((unused)) bool
+rw_fp_should_auto_enroll_per_dsid(
     bool is_appstored,
     bool loopback,
-    bool armed_marker_exists,
     uint64_t dsid,
     bool has_xtoken,
-    uint64_t latched_done_dsid,
+    const uint64_t *done_slots,
+    size_t done_cap,
     uint64_t last_attempt_dsid,
     int64_t now_ms,
     int64_t last_attempt_ms)
 {
-	if (!is_appstored || !loopback || armed_marker_exists || dsid == 0ULL || !has_xtoken) {
+	if (!is_appstored || !loopback || dsid == 0ULL || !has_xtoken) {
 		return false;
 	}
-	if (latched_done_dsid == dsid) {
+	if (rw_fp_dsid_set_contains(done_slots, done_cap, dsid)) {
 		return false;
 	}
 	if (last_attempt_dsid == dsid && last_attempt_ms > 0LL &&
@@ -8058,7 +8096,7 @@ rw_fp_should_auto_enroll(
 }
 
 static pthread_mutex_t g_fp_enroll_trig_mu = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t g_fp_enroll_done_dsid = 0ULL;
+static uint64_t g_fp_enroll_done_dsids[8] = { 0ULL };
 static uint64_t g_fp_enroll_last_dsid = 0ULL;
 static int64_t  g_fp_enroll_last_ms = 0LL;
 
@@ -8073,10 +8111,10 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 	int64_t now_ms = rw_monotonic_ms();
 
 	pthread_mutex_lock(&g_fp_enroll_trig_mu);
-	bool armed = (access("/private/var/containers/Bundle/Application/.rw_fpdec_armed", F_OK) == 0);
-	bool go = rw_fp_should_auto_enroll(
-	    g_is_appstored, loopback, armed, dsid, has_tok,
-	    g_fp_enroll_done_dsid, g_fp_enroll_last_dsid, now_ms, g_fp_enroll_last_ms);
+	bool go = rw_fp_should_auto_enroll_per_dsid(
+	    g_is_appstored, loopback, dsid, has_tok,
+	    g_fp_enroll_done_dsids, sizeof(g_fp_enroll_done_dsids) / sizeof(g_fp_enroll_done_dsids[0]),
+	    g_fp_enroll_last_dsid, now_ms, g_fp_enroll_last_ms);
 	if (go) {
 		g_fp_enroll_last_dsid = dsid;
 		g_fp_enroll_last_ms = now_ms;
@@ -8115,7 +8153,8 @@ rw_fp_maybe_trigger_auto_enroll(uint64_t dsid, NSString *xToken, NSString *buyHo
 			NSData *resp = rw_auto_enroll_post(enrollUrl, body, &status);
 			if (status == 200 || status == 409) {
 				pthread_mutex_lock(&g_fp_enroll_trig_mu);
-				g_fp_enroll_done_dsid = dsid;
+				(void)rw_fp_dsid_set_add(g_fp_enroll_done_dsids,
+				    sizeof(g_fp_enroll_done_dsids) / sizeof(g_fp_enroll_done_dsids[0]), dsid);
 				pthread_mutex_unlock(&g_fp_enroll_trig_mu);
 			}
 			rw_log("redwood_store[appstored]: zero-VM fp auto_enroll pod=%.12s http=%ld bytes=%lu\n",
