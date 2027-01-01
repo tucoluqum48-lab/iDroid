@@ -10152,6 +10152,114 @@ rw_diag_collect_buy_body_summary(NSData *body, char *out, size_t cap)
 	snprintf(out, cap, "raw=%lu", (unsigned long)body.length);
 }
 
+static inline __attribute__((unused)) bool
+rw_dd_is_download_capture_path(const char *path)
+{
+	if (path == NULL || path[0] == '\0') {
+		return false;
+	}
+	if (rw_dd_is_buy_product_path(path)) {
+		return true;
+	}
+	return strcmp(path, "/WebObjects/MZFinance.woa/wa/redownloadProduct") == 0 ||
+	    strcmp(path, "/WebObjects/MZBuy.woa/wa/redownloadProduct") == 0 ||
+	    strcmp(path, "/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct") == 0 ||
+	    strcmp(path, "/WebObjects/MZBuy.woa/wa/volumeStoreDownloadProduct") == 0 ||
+	    strcmp(path, "/WebObjects/DownloadDispatch.woa/wa/ent/download") == 0 ||
+	    strcmp(path, "/contentRestore") == 0 ||
+	    strcmp(path, "/r/redownload") == 0 ||
+	    strcmp(path, "/up/updateProduct") == 0 ||
+	    strstr(path, "contentRestore") != NULL ||
+	    strstr(path, "redownload") != NULL ||
+	    strstr(path, "downloadProduct") != NULL ||
+	    strstr(path, "buyProduct") != NULL ||
+	    strstr(path, "updateProduct") != NULL;
+}
+
+static bool
+rw_req_is_accountsd_auth_native(id req)
+{
+	if (!g_is_accountsd || req == nil || ![req isKindOfClass:[NSURLRequest class]]) {
+		return false;
+	}
+	NSURLRequest *urlReq = (NSURLRequest *)req;
+	NSURL *url = urlReq.URL;
+	NSString *method = urlReq.HTTPMethod;
+	NSString *host = url.host;
+	NSString *path = url.path;
+	if (url == nil || method == nil || host == nil || path == nil) {
+		return false;
+	}
+	return rw_auth_native_should_rewrite(true, true, RW_AUTH_NATIVE_FAST,
+	    method.UTF8String, host.UTF8String, path.UTF8String) != RW_AUTH_NATIVE_OFF;
+}
+
+static _Thread_local int t_in_sess_create = 0;
+static void (*orig_sess_create4)(id, SEL, id, id, id, id);
+
+static void
+hook_sess_create4(id self, SEL _cmd, id req, id activity, id h1, id h2)
+{
+	if (t_in_sess_create > 0) {
+		if (orig_sess_create4 != NULL) {
+			orig_sess_create4(self, _cmd, req, activity, h1, h2);
+		}
+		return;
+	}
+	if (g_is_accountsd) {
+		bool isNoRewrite = ([req isKindOfClass:[NSURLRequest class]] &&
+		    [NSURLProtocol propertyForKey:kRWAuthNativeNoRewriteProp inRequest:(NSURLRequest *)req] != nil);
+		bool isAuth = (!isNoRewrite && rw_req_is_accountsd_auth_native(req));
+		if (isAuth && rw_accountsd_maybe_shortcircuit_auth(req, h2)) {
+			return;
+		}
+		rw_auth_native_mode_t effMode = RW_AUTH_NATIVE_OFF;
+		id effReq = isAuth ? rw_rewrite_accountsd_auth_request(req) : req;
+		id effH2 = h2;
+		if (orig_sess_create4 != NULL) {
+			t_in_sess_create++;
+			orig_sess_create4(self, _cmd, effReq, activity, h1, effH2);
+			t_in_sess_create--;
+		}
+		return;
+	}
+	NSURL *u = [req respondsToSelector:@selector(URL)] ? ((NSURL *(*)(id, SEL))objc_msgSend)(req, @selector(URL)) : nil;
+	NSString *us = u.absoluteString;
+	bool want_api_tok = (us != nil && [us containsString:@"apiToken"]);
+	bool want_dd_cap = false;
+	if (g_is_appstored) {
+		rw_dd_capture_request_headers(req);
+		NSString *host = u.host;
+		if (host != nil && rw_dd_cookie_host_allowed(host.UTF8String)) {
+			want_dd_cap = true;
+		}
+	}
+	if ((want_api_tok || want_dd_cap) && h2 != nil) {
+		void (^origDone)(id, id) = [(void (^)(id, id))h2 copy];
+		void (^wrapped)(id, id) = ^(id result, id error) {
+			if (want_api_tok && result != nil && [result respondsToSelector:sel_registerName("data")]) {
+				NSData *d = ((NSData *(*)(id, SEL))objc_msgSend)(result, sel_registerName("data"));
+				rw_capture_api_token(d);
+			}
+			if (want_dd_cap && result != nil) {
+				rw_dd_capture_response_cookies(result);
+			}
+			origDone(result, error);
+		};
+		if (orig_sess_create4 != NULL) {
+			t_in_sess_create++;
+			orig_sess_create4(self, _cmd, req, activity, h1, wrapped);
+			t_in_sess_create--;
+		}
+		return;
+	}
+	if (orig_sess_create4 != NULL) {
+		t_in_sess_create++;
+		orig_sess_create4(self, _cmd, req, activity, h1, h2);
+		t_in_sess_create--;
+	}
+}
+
 static void
 hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp, id activity, id h1, id h2)
 {
@@ -13229,6 +13337,8 @@ install_store_hooks(void)
 		cnt += rw_hook_method("AMSURLRequestEncoder", "enableRemoteSecuritySigning", false, (IMP)hook_no_remote_signing, NULL) ? 1 : 0;
 		cnt += rw_hook_method("AMSURLSession", "createDataTaskWithRequest:signpostID:activity:dataTaskCreationCompletionHandler:requestCompletionHandler:", false,
 		    (IMP)hook_sess_create, (IMP *)&orig_sess_create) ? 1 : 0;
+		cnt += rw_hook_method("AMSURLSession", "createDataTaskWithRequest:activity:dataTaskCreationCompletionHandler:requestCompletionHandler:", false,
+		    (IMP)hook_sess_create4, (IMP *)&orig_sess_create4) ? 1 : 0;
 		cnt += rw_hook_method("AMSMediaTokenService", "fetchMediaToken", false, (IMP)hook_fetch_media_token, (IMP *)&orig_fetch_media_token) ? 1 : 0;
 		cnt += rw_hook_method("AMSURLResult", "data", false, (IMP)hook_result_data, (IMP *)&orig_result_data) ? 1 : 0;
 		cnt += rw_hook_method("AMSPurchaseRequestEncoder", "encodeRequest", false, (IMP)hook_ams_encode_purchase, (IMP *)&orig_ams_encode_purchase) ? 1 : 0;
