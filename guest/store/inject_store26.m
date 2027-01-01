@@ -8179,8 +8179,46 @@ rw_rewrite_accountsd_auth_request(id req)
 			return req;
 		}
 		mreq.URL = newURL;
+
+		NSDictionary *imdHdrs = rw_fetch_anisette_headers();
+		if (imdHdrs != nil) {
+			for (id k in imdHdrs) {
+				if (![k isKindOfClass:[NSString class]] || ((NSString *)k).UTF8String == NULL) {
+					continue;
+				}
+				if (!rw_auth_native_is_imd_header(((NSString *)k).UTF8String)) {
+					continue;
+				}
+				id v = imdHdrs[k];
+				if ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0u) {
+					[mreq setValue:(NSString *)v forHTTPHeaderField:(NSString *)k];
+				}
+			}
+		}
+		NSString *storeGuid = nil;
+		NSDictionary *amdHdrs = rw_fetch_store_amd_ex(&storeGuid);
+		if (amdHdrs != nil) {
+			id amd = amdHdrs[@"X-Apple-AMD"];
+			id amdm = amdHdrs[@"X-Apple-AMD-M"];
+			if ([amd isKindOfClass:[NSString class]] && [(NSString *)amd length] > 0u) {
+				[mreq setValue:(NSString *)amd forHTTPHeaderField:@"X-Apple-AMD"];
+			}
+			if ([amdm isKindOfClass:[NSString class]] && [(NSString *)amdm length] > 0u) {
+				[mreq setValue:(NSString *)amdm forHTTPHeaderField:@"X-Apple-AMD-M"];
+			}
+		}
+		int guidLen = 0, serialStripped = 0, sigResigned = 0;
+		NSString *bodyDsid = nil;
+		if (rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_FAST,
+		        &guidLen, &serialStripped, &sigResigned, &bodyDsid)) {
+			NSString *dsidVal = [mreq valueForHTTPHeaderField:@"X-DSID"] ?: bodyDsid;
+			if (dsidVal != nil && dsidVal.length > 0u) {
+				[mreq setValue:nil forHTTPHeaderField:@"X-Dsid"];
+				[mreq setValue:dsidVal forHTTPHeaderField:@"X-DSID"];
+			}
+		}
 		if (doLog) {
-			rw_log("redwood_store[accountsd]: auth_native mode=fast path=/auth/v1/native -> /auth/v1/native/fast\n");
+			rw_log("redwood_store[accountsd]: auth_native mode=fast path=/auth/v1/native -> /auth/v1/native/fast (anisette+amd+body-sign)\n");
 		}
 		return mreq;
 	}
