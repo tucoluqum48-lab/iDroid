@@ -125,6 +125,20 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         }
     }
 
+    /** Re-register callbacks and republish routes/DNS (Ultra: mobile-network repair). */
+    static synchronized void restart(Context context, File home) {
+        ConnectivityManager cm = context.getApplicationContext().getSystemService(ConnectivityManager.class);
+        if (cm != null && current != null) {
+            try { cm.unregisterNetworkCallback(current); } catch (RuntimeException ignored) { }
+            try { cm.unregisterNetworkCallback(current.vpnCallback); } catch (RuntimeException ignored) { }
+            current.releaseLock();
+            current = null;
+        }
+        boolean bridgeOnIpv4 = Device.current(context).ios()
+                && new File(home, "network-dns-bridge-only").isFile();
+        start(context, home, bridgeOnIpv4);
+    }
+
     static synchronized void start(Context context, File home, boolean bridgeOnIpv4) {
         ConnectivityManager cm = context.getApplicationContext().getSystemService(ConnectivityManager.class);
         if (cm == null) return;
