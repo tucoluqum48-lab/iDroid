@@ -315,12 +315,6 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 			}
 		}
 		device["iDroidLensProperties"] = props
-		// Presence opts the matching provider into the in-stream zoom protocol.
-		// An older host would close the stream on an unknown control byte.
-		delete(device, "iDroidOpticalZoomMax")
-		if name != "Front Camera" && lens.OpticalZoomMax >= 1 && lens.OpticalZoomMax <= 128 {
-			device["iDroidOpticalZoomMax"] = lens.OpticalZoomMax
-		}
 		kind := cameraLensKinds[name]
 		device["iDroidStream"] = kind.stream
 		device["iDroidPortType"] = kind.port
