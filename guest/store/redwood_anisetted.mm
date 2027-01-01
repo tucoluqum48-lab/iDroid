@@ -80,7 +80,7 @@ extern char **environ;
 /* BEGIN RW_V55_ANISETTE_HTTP_LOGIC */
 #define RW_ANI_PROV_CLIENT_INFO_MAC "<MacBookPro13,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
 #define RW_ANI_PROV_CLIENT_INFO_IOS "<iPhone19,3> <iPhone OS;27.2.1;24B156> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-#define RW_ANI_PROV_CLIENT_INFO     RW_ANI_PROV_CLIENT_INFO_MAC
+#define RW_ANI_PROV_CLIENT_INFO     RW_ANI_PROV_CLIENT_INFO_IOS
 #define RW_ANI_MAX_HDR_BYTES        4096u
 #define RW_ANI_MAX_BODY_BYTES       16384u
 #define RW_ANI_MAX_PROV_SESSIONS    16u
