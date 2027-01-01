@@ -6,4 +6,14 @@
     <color name="text_primary">#FF0B0B0F</color>
     <color name="text_secondary">#FF62626A</color>
     <color name="accent">#FF0060D6</color>
+    <color name="card">#FFF2F2F4</color>
+    <color name="line">#FFE0E0E4</color>
+    <color name="ok">#FF1E8E5A</color>
+    <color name="info">#FF1E8E5A</color>
+    <color name="warn">#FFB36B00</color>
+    <color name="error">#FFD93025</color>
+    <color name="glass_top">#F2FFFFFF</color>
+    <color name="glass_bottom">#F5ECECF1</color>
+    <color name="glass_line">#1F000000</color>
+    <color name="dialog_input_fill">#FFF2F2F4</color>
 </resources>
