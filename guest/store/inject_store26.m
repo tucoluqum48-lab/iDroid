@@ -14557,6 +14557,49 @@ hook_svc_fetch_dev(id self, SEL _cmd, BOOL prov, id device, void (^completion)(i
 	}
 }
 
+
+static void (*orig_svc_ifetch_dev)(id, SEL, BOOL, id, void (^)(id, NSError *));
+static void
+hook_svc_ifetch_dev(id self, SEL _cmd, BOOL prov, id device, void (^completion)(id, NSError *))
+{
+	if (completion != nil && rw_anisette_configured_url() != nil) {
+		void (^cb)(id, NSError *) = [completion copy];
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			id akd = rw_build_ak_anisette_data(rw_fetch_anisette_headers());
+			if (akd != nil) {
+				cb(akd, nil);
+				return;
+			}
+			if (rw_anisette_should_fallback_to_orig(true) && orig_svc_ifetch_dev != NULL) {
+				orig_svc_ifetch_dev(self, _cmd, prov, device, cb);
+			} else {
+				cb(nil, rw_anisette_unavailable_error());
+			}
+		});
+		return;
+	}
+	if (orig_svc_ifetch_dev != NULL) {
+		orig_svc_ifetch_dev(self, _cmd, prov, device, completion);
+	}
+}
+
+static id (*orig_svc_sync_dev_data)(id, SEL, id, BOOL);
+static id
+hook_svc_sync_dev_data(id self, SEL _cmd, id device, BOOL prov)
+{
+	if (rw_anisette_configured_url() != nil) {
+		id akd = rw_build_ak_anisette_data(rw_fetch_anisette_headers());
+		if (akd != nil) {
+			return akd;
+		}
+		if (!rw_anisette_should_fallback_to_orig(true)) {
+			(void)rw_anisette_unavailable_error();
+			return nil;
+		}
+	}
+	return orig_svc_sync_dev_data != NULL ? orig_svc_sync_dev_data(self, _cmd, device, prov) : nil;
+}
+
 static void (*orig_svc_prov_dev)(id, SEL, id, void (^)(BOOL, NSError *));
 static void
 hook_svc_prov_dev(id self, SEL _cmd, id device, void (^completion)(BOOL, NSError *))
@@ -14758,6 +14801,31 @@ hook_svc_att_req(id self, SEL _cmd, id reqData, void (^completion)(id, NSError *
 	}
 	if (orig_svc_att_req != NULL) {
 		orig_svc_att_req(self, _cmd, reqData, completion);
+	}
+}
+
+static void (*orig_svc_iatt_req)(id, SEL, id, void (^)(id, NSError *));
+static void
+hook_svc_iatt_req(id self, SEL _cmd, id reqData, void (^completion)(id, NSError *))
+{
+	if (completion != nil && rw_anisette_configured_url() != nil) {
+		void (^cb)(id, NSError *) = [completion copy];
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			id baa = rw_build_ak_baa_attestation_data(rw_fetch_anisette_headers());
+			if (baa != nil) {
+				cb(baa, nil);
+				return;
+			}
+			if (rw_anisette_should_fallback_to_orig(true) && orig_svc_iatt_req != NULL) {
+				orig_svc_iatt_req(self, _cmd, reqData, cb);
+			} else {
+				cb(nil, rw_anisette_unavailable_error());
+			}
+		});
+		return;
+	}
+	if (orig_svc_iatt_req != NULL) {
+		orig_svc_iatt_req(self, _cmd, reqData, completion);
 	}
 }
 
@@ -17908,6 +17976,10 @@ install_anisette_hooks(void)
 		    false, (IMP)hook_svc_sync, (IMP *)&orig_svc_sync) ? 1 : 0;
 		cnt += rw_hook_method("AKAnisetteProvisioningService", "fetchAnisetteDataAndProvisionIfNecessary:device:completion:",
 		    false, (IMP)hook_svc_fetch_dev, (IMP *)&orig_svc_fetch_dev) ? 1 : 0;
+		cnt += rw_hook_method("AKAnisetteProvisioningService", "_fetchAnisetteDataAndProvisionIfNecessary:device:completion:",
+		    false, (IMP)hook_svc_ifetch_dev, (IMP *)&orig_svc_ifetch_dev) ? 1 : 0;
+		cnt += rw_hook_method("AKAnisetteProvisioningService", "anisetteDataForDevice:provisionIfNecessary:",
+		    false, (IMP)hook_svc_sync_dev_data, (IMP *)&orig_svc_sync_dev_data) ? 1 : 0;
 		cnt += rw_hook_method("AKAnisetteProvisioningService", "provisionAnisetteForDevice:completion:",
 		    false, (IMP)hook_svc_prov_dev, (IMP *)&orig_svc_prov_dev) ? 1 : 0;
 		cnt += rw_hook_method("AKAnisetteProvisioningService", "syncAnisetteWithSIMData:device:completion:",
@@ -17926,6 +17998,8 @@ install_anisette_hooks(void)
 		    false, (IMP)hook_svc_legacy_ctx, (IMP *)&orig_svc_legacy_ctx) ? 1 : 0;
 		cnt += rw_hook_method("AKAnisetteProvisioningService", "attestationDataForRequestData:completion:",
 		    false, (IMP)hook_svc_att_req, (IMP *)&orig_svc_att_req) ? 1 : 0;
+		cnt += rw_hook_method("AKAnisetteProvisioningService", "_attestationDataForRequestData:completion:",
+		    false, (IMP)hook_svc_iatt_req, (IMP *)&orig_svc_iatt_req) ? 1 : 0;
 		cnt += rw_hook_method("AKAnisetteProvisioningService", "attestationDataForDevice:withRequest:completion:",
 		    false, (IMP)hook_svc_att_dev, (IMP *)&orig_svc_att_dev) ? 1 : 0;
 		rw_record_boot_hooks(RW_GRP_AK_SVC, cnt);
