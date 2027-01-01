@@ -415,7 +415,6 @@ final class Kernel {
                 cmd.add(UltraPrefs.modelTarget(spoof));
             }
         }
-        String repairKey = IconCache.REBUILD + device.model;
         String repairKey = IconCache.REBUILD + device.key();
         boolean repair = IconCache.eligible(device.ios(), program, gpu, extra)
                 && panelPrefs.getBoolean(repairKey, false);
