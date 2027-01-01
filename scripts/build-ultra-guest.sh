@@ -20,7 +20,7 @@ mkdir -p "$OUT"
 build_one() {
   name="$1"; extra="$2"
   # shellcheck disable=SC2086
-  "$CLANG" -target arm64-apple-ios16.0 -O2 -dynamiclib -nostdlib -fuse-ld=lld \
+  "$CLANG" -target arm64-apple-ios16.0 -O2 -ffreestanding -fno-builtin -dynamiclib -nostdlib -fuse-ld=lld \
     -Wl,-fixup_chains -Wl,-adhoc_codesign \
     -Wl,-install_name,/usr/libexec/libidroid_${name}.dylib \
     -Wl,-needed_library,$S/libSystem.B.dylib \
@@ -48,7 +48,7 @@ cp prebuilt/libidroid_haptic.dylib "$OUT/libidroid_haptic.dylib"   # FruitFrame 
 if [ -f build/guest-store/libidroid_store.dylib ]; then cp build/guest-store/libidroid_store.dylib "$OUT/libidroid_store.dylib"; else cp prebuilt/libidroid_store.dylib "$OUT/libidroid_store.dylib"; fi     # fork store + AMS biometrics diagnostic dump (Linux cross-build)
 # Ultra: QQ / QQ camera crash: -[RgfxTexture canGenerateMipmapLevels] is missing from the kept
 # reims-graphics Metal bundle. Add it at runtime with the objc runtime when the bundle loads.
-"$CLANG" -target arm64-apple-ios16.0 -O2 -dynamiclib -nostdlib -fuse-ld=lld \
+"$CLANG" -target arm64-apple-ios16.0 -O2 -ffreestanding -fno-builtin -dynamiclib -nostdlib -fuse-ld=lld \
   -Wl,-fixup_chains -Wl,-adhoc_codesign \
   -Wl,-install_name,/usr/libexec/libidroid_gpufix.dylib \
   -Wl,-needed_library,$S/libSystem.B.dylib \
