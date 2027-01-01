@@ -10222,6 +10222,196 @@ hook_sess_create4(id self, SEL _cmd, id req, id activity, id h1, id h2)
 	}
 }
 
+static inline bool
+rw_dd_is_thinning_param_key(const char *key)
+{
+	if (key == NULL || key[0] == '\0') {
+		return false;
+	}
+	return rw_dd_str_eq_ci(key, "variant-id") ||
+	    rw_dd_str_eq_ci(key, "variantId") ||
+	    rw_dd_str_eq_ci(key, "variant_id") ||
+	    rw_dd_str_eq_ci(key, "thinning-variant") ||
+	    rw_dd_str_eq_ci(key, "thinningVariant") ||
+	    rw_dd_str_eq_ci(key, "device-variant") ||
+	    rw_dd_str_eq_ci(key, "deviceVariant") ||
+	    rw_dd_str_eq_ci(key, "hasAppThinning") ||
+	    rw_dd_str_eq_ci(key, "appThinning");
+}
+
+static id (*orig_ams_url_encode_req)(id, SEL, id, id);
+static _Thread_local int t_in_ams_url_encode = 0;
+
+static id
+hook_ams_url_encode_req(id self, SEL _cmd, id req, id params)
+{
+	if (!g_is_appstored || t_in_ams_url_encode > 0 || self == nil || req == nil) {
+		return orig_ams_url_encode_req != NULL ? orig_ams_url_encode_req(self, _cmd, req, params) : nil;
+	}
+	id effReq = req;
+	id effParams = params;
+	t_in_ams_url_encode++;
+	@autoreleasepool {
+		NSURL *u = [req respondsToSelector:@selector(URL)]
+		    ? ((NSURL *(*)(id, SEL))objc_msgSend)(req, @selector(URL)) : nil;
+		NSString *host = u.host;
+		NSString *path = u.path;
+		bool isBuyOrDdHost = (host != nil &&
+		    (rw_dd_is_buy_host(host.UTF8String) ||
+		     rw_dd_str_eq_ci(host.UTF8String, "downloaddispatch.itunes.apple.com")));
+		bool isDlPath = (path != nil && rw_dd_is_download_capture_path(path.UTF8String));
+		NSString *baseStr = rw_anisette_configured_url();
+		bool loopback = (baseStr != nil && rw_anisette_is_loopback_url(baseStr.UTF8String));
+
+		if (loopback && (isBuyOrDdHost || isDlPath)) {
+			int has_bag = 0;
+			SEL bagSel = sel_registerName("bag");
+			if ([self respondsToSelector:bagSel]) {
+				id bag = ((id (*)(id, SEL))objc_msgSend)(self, bagSel);
+				if (bag != nil) {
+					rw_dd_capture_purchase_bag(bag);
+					has_bag = 1;
+				}
+			}
+			int stripped_thin = 0;
+			int stripped_pthin = 0;
+			if ([req isKindOfClass:[NSURLRequest class]]) {
+				NSDictionary<NSString *, NSString *> *hdrs = ((NSURLRequest *)req).allHTTPHeaderFields;
+				bool foundThin = false;
+				for (id k in hdrs) {
+					if ([k isKindOfClass:[NSString class]] &&
+					    rw_dd_is_thinning_header([(NSString *)k UTF8String])) {
+						foundThin = true;
+						break;
+					}
+				}
+				if (foundThin) {
+					NSMutableURLRequest *mreq = [req isKindOfClass:[NSMutableURLRequest class]]
+					    ? (NSMutableURLRequest *)req
+					    : [(NSURLRequest *)req mutableCopy];
+					if (mreq != nil) {
+						for (id k in [hdrs allKeys]) {
+							if ([k isKindOfClass:[NSString class]] &&
+							    rw_dd_is_thinning_header([(NSString *)k UTF8String])) {
+								[mreq setValue:nil forHTTPHeaderField:(NSString *)k];
+								stripped_thin++;
+							}
+						}
+						effReq = mreq;
+					}
+				}
+			}
+			SEL ahSel = sel_registerName("additionalHeaders");
+			SEL setAhSel = sel_registerName("setAdditionalHeaders:");
+			if ([self respondsToSelector:ahSel] && [self respondsToSelector:setAhSel]) {
+				id ahObj = ((id (*)(id, SEL))objc_msgSend)(self, ahSel);
+				if ([ahObj isKindOfClass:[NSDictionary class]] && [(NSDictionary *)ahObj count] > 0) {
+					NSDictionary *ah = (NSDictionary *)ahObj;
+					NSMutableDictionary *cleanAh = nil;
+					for (id k in ah) {
+						if ([k isKindOfClass:[NSString class]] &&
+						    rw_dd_is_thinning_header([(NSString *)k UTF8String])) {
+							if (cleanAh == nil) {
+								cleanAh = [ah mutableCopy];
+							}
+							[cleanAh removeObjectForKey:k];
+							stripped_thin++;
+						}
+					}
+					if (cleanAh != nil) {
+						((void (*)(id, SEL, id))objc_msgSend)(self, setAhSel, cleanAh);
+					}
+				}
+			}
+			NSString *pkeys = nil;
+			NSString *ikeys = nil;
+			if ([params isKindOfClass:[NSDictionary class]]) {
+				NSDictionary *pd = (NSDictionary *)params;
+				NSMutableDictionary *cleanPd = nil;
+				NSMutableString *ks = [NSMutableString string];
+				for (id pk in [pd allKeys]) {
+					if ([pk isKindOfClass:[NSString class]]) {
+						const char *pks = [(NSString *)pk UTF8String];
+						char clean[64];
+						if (rw_dd_sanitize_key_name(pks, clean, sizeof(clean))) {
+							if (ks.length > 0) [ks appendString:@","];
+							[ks appendFormat:@"%s", clean];
+						}
+						if (isDlPath && rw_dd_is_thinning_param_key(pks)) {
+							if (cleanPd == nil) {
+								cleanPd = [pd mutableCopy];
+							}
+							[cleanPd removeObjectForKey:pk];
+							stripped_pthin++;
+						}
+					}
+				}
+				pkeys = ks;
+				id itemsObj = pd[@"items"];
+				if (isDlPath && [itemsObj isKindOfClass:[NSArray class]] && [(NSArray *)itemsObj count] > 0) {
+					NSArray *itemsArr = (NSArray *)itemsObj;
+					NSMutableArray *cleanItems = nil;
+					for (NSUInteger idx = 0; idx < itemsArr.count; idx++) {
+						id elem = itemsArr[idx];
+						if (![elem isKindOfClass:[NSDictionary class]]) {
+							continue;
+						}
+						NSDictionary *ed = (NSDictionary *)elem;
+						if (idx == 0) {
+							NSMutableString *iks = [NSMutableString string];
+							for (id ik in [ed allKeys]) {
+								if ([ik isKindOfClass:[NSString class]]) {
+									char clean[64];
+									if (rw_dd_sanitize_key_name([(NSString *)ik UTF8String], clean, sizeof(clean))) {
+										if (iks.length > 0) [iks appendString:@","];
+										[iks appendFormat:@"%s", clean];
+									}
+								}
+							}
+							ikeys = iks;
+						}
+						NSMutableDictionary *cleanEd = nil;
+						for (id ik in [ed allKeys]) {
+							if ([ik isKindOfClass:[NSString class]] &&
+							    rw_dd_is_thinning_param_key([(NSString *)ik UTF8String])) {
+								if (cleanEd == nil) {
+									cleanEd = [ed mutableCopy];
+								}
+								[cleanEd removeObjectForKey:ik];
+								stripped_pthin++;
+							}
+						}
+						if (cleanEd != nil) {
+							if (cleanItems == nil) {
+								cleanItems = [itemsArr mutableCopy];
+							}
+							cleanItems[idx] = cleanEd;
+						}
+					}
+					if (cleanItems != nil) {
+						if (cleanPd == nil) {
+							cleanPd = [pd mutableCopy];
+						}
+						cleanPd[@"items"] = cleanItems;
+					}
+				}
+				if (cleanPd != nil) {
+					effParams = cleanPd;
+				}
+			}
+			rw_log("redwood_store[appstored]: AMSURLRequestEncoder buy/dl host=%.48s path=%.64s thin_strip=%d pthin_strip=%d bag=%d pkeys=%.96s ikeys=%.96s\n",
+			    host != nil ? host.UTF8String : "none",
+			    path != nil ? path.UTF8String : "none",
+			    stripped_thin, stripped_pthin, has_bag,
+			    (pkeys != nil && pkeys.length > 0) ? pkeys.UTF8String : "none",
+			    (ikeys != nil && ikeys.length > 0) ? ikeys.UTF8String : "none");
+		}
+	}
+	id res = orig_ams_url_encode_req != NULL ? orig_ams_url_encode_req(self, _cmd, effReq, effParams) : nil;
+	t_in_ams_url_encode--;
+	return res;
+}
+
 static void
 hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp, id activity, id h1, id h2)
 {
@@ -13301,6 +13491,8 @@ install_store_hooks(void)
 		    (IMP)hook_sess_create, (IMP *)&orig_sess_create) ? 1 : 0;
 		cnt += rw_hook_method("AMSURLSession", "createDataTaskWithRequest:activity:dataTaskCreationCompletionHandler:requestCompletionHandler:", false,
 		    (IMP)hook_sess_create4, (IMP *)&orig_sess_create4) ? 1 : 0;
+		cnt += rw_hook_method("AMSURLRequestEncoder", "requestByEncodingRequest:parameters:", false,
+		    (IMP)hook_ams_url_encode_req, (IMP *)&orig_ams_url_encode_req) ? 1 : 0;
 		cnt += rw_hook_method("AMSMediaTokenService", "fetchMediaToken", false, (IMP)hook_fetch_media_token, (IMP *)&orig_fetch_media_token) ? 1 : 0;
 		cnt += rw_hook_method("AMSURLResult", "data", false, (IMP)hook_result_data, (IMP *)&orig_result_data) ? 1 : 0;
 		cnt += rw_hook_method("AMSPurchaseRequestEncoder", "encodeRequest", false, (IMP)hook_ams_encode_purchase, (IMP *)&orig_ams_encode_purchase) ? 1 : 0;
