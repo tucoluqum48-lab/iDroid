@@ -15193,9 +15193,12 @@ rw_anisette_loopback_req(NSString *method, NSString *pathSuffix, NSString *conte
 	long respStatus = 0;
 	NSData *respData = nil;
 	if (req.URL != nil && rw_anisette_is_loopback_url(req.URL.absoluteString.UTF8String) && req.HTTPMethod.length > 0) {
+		/* /reprovision drives real GSA/ADI provisioning; it can exceed 20 s (provisioned OK
+		 * arrives after the 18 s timeout used for ordinary /md headers -> status 0). */
+		long loopbackTimeout = (pathSuffix.length > 0 && [pathSuffix hasPrefix:@"/reprovision"]) ? 60 : 18;
 		respData = rw_posix_loopback_http(req.HTTPMethod.UTF8String, req.URL.absoluteString.UTF8String,
 		                                  req.HTTPBody.length > 0 ? "application/json" : NULL,
-		                                  req.HTTPBody, 18, 65536u, &respStatus);
+		                                  req.HTTPBody, loopbackTimeout, 65536u, &respStatus);
 	} else {
 		respData = rw_sync_http_request(rw_sapd_session(), req, 18, 65536u, &respStatus, NULL);
 	}
