@@ -21542,6 +21542,30 @@ rw_dd_maybe_rewrite_native_buy_dialog(id data, id task, NSURL *fallbackURL, bool
 	    (unsigned long long)dsid, cfgSessionHttp, cfgSessionReason.UTF8String ?: "none",
 	    cfgCs0Tok.length > 0u ? 1 : 0, cfgCs0Cookie.length > 0u ? 1 : 0);
 	if (cfgSessionHttp == 404L && [cfgSessionReason isEqualToString:@"needs_2fa"]) {
+		uint32_t autoCode = 0u;
+		if (rw_fetch_login_code(&autoCode) && autoCode > 0u) {
+			char jsonAuto[128];
+			int jnA = snprintf(jsonAuto, sizeof(jsonAuto), "{\"dsid\":%llu,\"code\":\"%06u\"}",
+			    (unsigned long long)dsid, autoCode);
+			NSData *reqA = (jnA > 0 && (size_t)jnA < sizeof(jsonAuto))
+			    ? [NSData dataWithBytes:jsonAuto length:(size_t)jnA] : nil;
+			rw_zero_buf(jsonAuto, sizeof(jsonAuto));
+			if (reqA != nil) {
+				long stA = 0L;
+				(void)rw_anisette_loopback_req(@"POST", @"/store/cfg_auth_2fa", @"application/json", reqA, &stA);
+				rw_log("redwood_store[appstored]: NativeBuyFallback cfg_2fa_auto dsid=%llu http=%ld\n",
+				    (unsigned long long)dsid, stA);
+				if (stA == 202L || stA == 200L) {
+					cfgSessionHttp = rw_poll_cfg_session(dsid, 200, &cfgSessionReason,
+					    &cfgCs0Tok, &cfgCs0Cookie, &cfgCs0Guid, &cfgCs0BuyURL, &cfgCs0Sf);
+					rw_log("redwood_store[appstored]: NativeBuyFallback cfg_session_after_auto_2fa dsid=%llu http=%ld reason=%.48s has_tok=%d\n",
+					    (unsigned long long)dsid, cfgSessionHttp,
+					    cfgSessionReason.UTF8String ?: "none", cfgCs0Tok.length > 0u ? 1 : 0);
+				}
+			}
+		}
+	}
+	if (cfgSessionHttp == 404L && [cfgSessionReason isEqualToString:@"needs_2fa"]) {
 		char code6[8] = "";
 		NSString *promptMsg = nil;
 		rw_2fa_prompt_res_t pact = RW_2FA_PROMPT_CANCEL;
