@@ -5372,6 +5372,26 @@ hook_fp_primingSignData(id self, SEL _cmd, id data, NSError *__autoreleasing *er
 	return orig_fp_primingSignData != NULL ? orig_fp_primingSignData(self, _cmd, data, error) : nil;
 }
 
+static id (*orig_mescal_sigPromise)(id, SEL, id, NSInteger, id);
+static id
+hook_mescal_sigPromise(id self, SEL _cmd, id data, NSInteger type, id bag)
+{
+	NSData *sig = (type == 2) ? rw_sapd_prime_sign(data) : nil;
+	if (sig.length == 0) {
+		sig = rw_sapd_sign(data);
+	}
+	Class promiseCls = objc_getClass("AMSPromise");
+	if (sig.length > 0 && promiseCls != Nil) {
+		id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), sig);
+		if (p != nil) {
+			rw_log("redwood_store[%s]: mescal signaturePromiseFromData type=%ld %lu -> %lu B\n",
+			    g_proc, (long)type, (unsigned long)[(NSData *)data length], (unsigned long)sig.length);
+			return p;
+		}
+	}
+	return orig_mescal_sigPromise != NULL ? orig_mescal_sigPromise(self, _cmd, data, type, bag) : nil;
+}
+
 static id (*orig_fp_signData)(id, SEL, id, NSError *__autoreleasing *);
 static id
 hook_fp_signData(id self, SEL _cmd, id data, NSError *__autoreleasing *error)
