@@ -2768,6 +2768,15 @@ static inline enum AdhocSignResult adhoc_sign_file(const char* path, const char*
   return adhoc_sign_file_info(path, &info);
 }
 
+// Strips any existing LC_CODE_SIGNATURE and writes a fresh ad-hoc CodeDirectory signature in
+// place, optionally overriding the identifier and team ID (0.14 fork API, used by redwood_fpdec
+// and the lock stub).
+static inline enum AdhocSignResult adhoc_resign_file(const char* path, const char* ident_override,
+                                                     const char* team_override) {
+  struct AdhocSignInfo info = {ident_override, team_override, NULL, 0, NULL, 0, false, false};
+  return adhoc_sign_file_info(path, &info);
+}
+
 #ifdef __cplusplus
 }
 #endif
