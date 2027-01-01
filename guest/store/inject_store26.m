@@ -15361,6 +15361,8 @@ hook_ams_prov_start(id self, SEL _cmd, uint32_t *outSessionID, NSError *__autore
 	    ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("data")) : nil;
 	NSData *spim = [dataObj isKindOfClass:[NSData class]] ? (NSData *)dataObj : nil;
 	uint64_t dsid = (type == 1L) ? rw_account_extract_dsid(account) : 0ULL;
+	rw_log("redwood_store[%s]: ProvisionTask start enter type=%ld dsid=%llu spim=%zu loopback=%d\n",
+	    g_proc, type, (unsigned long long)dsid, spim != nil ? (size_t)spim.length : 0u, loopback ? 1 : 0);
 
 	if (!rw_ams_prov_task_should_relay(loopback, type, dsid, spim != nil ? (size_t)spim.length : 0u)) {
 		return orig_ams_prov_start != NULL ? orig_ams_prov_start(self, _cmd, outSessionID, error) : nil;
