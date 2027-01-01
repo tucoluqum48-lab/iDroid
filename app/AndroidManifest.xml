@@ -66,6 +66,7 @@
     <application
         android:name=".IdroidApp"
         android:debuggable="true"
+        android:usesCleartextTraffic="true"
         android:label="iDroid"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
