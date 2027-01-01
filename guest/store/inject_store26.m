@@ -14469,6 +14469,67 @@ hook_nat_att_req(id self, SEL _cmd, id reqData, void (^completion)(id, NSError *
 	}
 }
 
+/* 23G90 AKNativeAnisetteService internal leaf hooks (strictly block hardware AKADIProxy -45017) */
+static id (*orig_nat_tq_last_dsid)(id, SEL, NSError *__autoreleasing *);
+static id
+hook_nat_tq_last_dsid(id self, SEL _cmd, NSError *__autoreleasing *error)
+{
+	if (rw_anisette_configured_url() != nil) {
+		id akd = rw_build_ak_anisette_data(rw_fetch_anisette_headers());
+		if (akd != nil) {
+			if (error != NULL) *error = nil;
+			return akd;
+		}
+		if (!rw_anisette_should_fallback_to_orig(true)) {
+			if (error != NULL) *error = rw_anisette_unavailable_error();
+			return nil;
+		}
+	}
+	return orig_nat_tq_last_dsid != NULL ? orig_nat_tq_last_dsid(self, _cmd, error) : nil;
+}
+
+static id (*orig_nat_tq_for_dsid)(id, SEL, unsigned long long, NSError *__autoreleasing *);
+static id
+hook_nat_tq_for_dsid(id self, SEL _cmd, unsigned long long dsid, NSError *__autoreleasing *error)
+{
+	if (rw_anisette_configured_url() != nil) {
+		id akd = rw_build_ak_anisette_data(rw_fetch_anisette_headers());
+		if (akd != nil) {
+			if (error != NULL) *error = nil;
+			return akd;
+		}
+		if (!rw_anisette_should_fallback_to_orig(true)) {
+			if (error != NULL) *error = rw_anisette_unavailable_error();
+			return nil;
+		}
+	}
+	return orig_nat_tq_for_dsid != NULL ? orig_nat_tq_for_dsid(self, _cmd, dsid, error) : nil;
+}
+
+static void (*orig_nat_reset_id)(id, SEL, void (^)(NSError *));
+static void
+hook_nat_reset_id(id self, SEL _cmd, void (^completion)(NSError *))
+{
+	if (completion != nil && rw_anisette_configured_url() != nil) {
+		void (^cb)(NSError *) = [completion copy];
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			if (rw_trigger_anisette_reprovision("nat_reset_id")) {
+				cb(nil);
+				return;
+			}
+			if (rw_anisette_should_fallback_to_orig(true) && orig_nat_reset_id != NULL) {
+				orig_nat_reset_id(self, _cmd, cb);
+			} else {
+				cb(rw_anisette_unavailable_error());
+			}
+		});
+		return;
+	}
+	if (orig_nat_reset_id != NULL) {
+		orig_nat_reset_id(self, _cmd, completion);
+	}
+}
+
 /* iOS 26 AKAnisetteProvisioningDaemonProtocol XPC hooks on AKAnisetteProvisioningService */
 static void (*orig_svc_fetch_dev)(id, SEL, BOOL, id, void (^)(id, NSError *));
 static void
@@ -17821,6 +17882,12 @@ install_anisette_hooks(void)
 		    false, (IMP)hook_nat_legacy, (IMP *)&orig_nat_legacy) ? 1 : 0;
 		cnt += rw_hook_method("AKNativeAnisetteService", "fetchAttestationDataForRequestData:completion:",
 		    false, (IMP)hook_nat_att_req, (IMP *)&orig_nat_att_req) ? 1 : 0;
+		cnt += rw_hook_method("AKNativeAnisetteService", "_tq_anisetteDataWithRoutingInfoForLastKnownDSIDWithError:",
+		    false, (IMP)hook_nat_tq_last_dsid, (IMP *)&orig_nat_tq_last_dsid) ? 1 : 0;
+		cnt += rw_hook_method("AKNativeAnisetteService", "_tq_anisetteDataForDSID:withError:",
+		    false, (IMP)hook_nat_tq_for_dsid, (IMP *)&orig_nat_tq_for_dsid) ? 1 : 0;
+		cnt += rw_hook_method("AKNativeAnisetteService", "resetDeviceIdentityWithCompletion:",
+		    false, (IMP)hook_nat_reset_id, (IMP *)&orig_nat_reset_id) ? 1 : 0;
 		if (rw_proc_wants_baa_hooks(g_proc)) {
 			cnt += rw_hook_method("AKNativeAnisetteService", "_isProcessExemptedFromVMBAA",
 			    false, (IMP)hook_nat_vm_baa_exempt, (IMP *)&orig_nat_vm_baa_exempt) ? 1 : 0;
