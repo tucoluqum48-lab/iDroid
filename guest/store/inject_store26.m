@@ -98,6 +98,19 @@ static NSString *g_storefront = nil;
 static bool g_storefront_synced = false;
 static bool g_is_appstore = false;
 static bool g_is_appstored = false;
+
+static uint32_t g_ani_fail_log_cnt = 0u;
+static NSError *
+rw_anisette_unavailable_error(void)
+{
+	if (__atomic_fetch_add(&g_ani_fail_log_cnt, 1u, __ATOMIC_RELAXED) < 8u) {
+		rw_log("redwood_store[%s]: Anisette relay unavailable (blocking hardware AKADIProxy -45017 fallback)\n",
+		    g_proc);
+	}
+	return [NSError errorWithDomain:NSURLErrorDomain
+	                           code:-1004
+	                       userInfo:@{ NSLocalizedDescriptionKey: @"Local Anisette relay unavailable" }];
+}
 static bool g_is_fileproviderd = false;
 static bool g_is_ams_ui_proc = false;
 static bool g_is_authkit_ui = false;
