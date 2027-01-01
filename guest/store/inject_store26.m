@@ -8000,7 +8000,7 @@ rw_rewrite_auth_body_plist(
 		bd[@"createSession"] = @YES;
 		bd[@"rmp"] = @"0";
 		bd[@"deviceOffersCheck"] = @"true";
-	} else if (bodyMode == RW_AUTH_NATIVE_MAC_FAST) {
+	} else if (bodyMode == RW_AUTH_NATIVE_FAST) {
 		bd[@"credentialSource"] = @0;
 		bd[@"attempt"] = @"1";
 		bd[@"why"] = @"signIn";
@@ -8209,7 +8209,7 @@ rw_rewrite_accountsd_auth_request(id req)
 		}
 		int guidLen = 0, serialStripped = 0, sigResigned = 0;
 		NSString *bodyDsid = nil;
-		if (rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_FAST,
+		if (rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_FAST,
 		        &guidLen, &serialStripped, &sigResigned, &bodyDsid)) {
 			NSString *dsidVal = [mreq valueForHTTPHeaderField:@"X-DSID"] ?: bodyDsid;
 			if (dsidVal != nil && dsidVal.length > 0u) {
