@@ -8,4 +8,10 @@
     <color name="text_primary">#FFF5F5F7</color>
     <color name="text_secondary">#FFA3A3AB</color>
     <color name="accent">#FF62B2FF</color>
+    <color name="ok">#FF3DDC84</color>
+    <color name="warn">#FFFFB340</color>
+    <color name="error">#FFFF453A</color>
+    <color name="glass_top">#F0434A57</color>
+    <color name="glass_bottom">#F51C1E27</color>
+    <color name="glass_line">#77FFFFFF</color>
 </resources>

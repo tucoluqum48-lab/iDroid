@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
+    <string name="settings_help_button">Help for %1$s</string>
     <string name="settings_advanced_graphics">Advanced graphics</string>
     <string name="settings_developer_diagnostics">Developer diagnostics</string>
     <string name="settings_mac_resolution_help">Lowering the resolution takes load off the GPU and memory. Only for this device\'s built-in screen.</string>
