@@ -1,25 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/*
- * redwood_bio_ctl.c -- On-device Store / Anisette / APNs / FairPlay diagnostic & config CLI.
- *
- * Manages:
- *   - anisette <local|url|off|reprovision|reprovision-store> (/private/var/hakios_sapd/anisette_url.txt)
- *   - test-anisette [url]
- *   - apns-token <status|set <hex>|clear> (/private/var/hakios_sapd/apns_token.txt)
- *   - store-compat <on|off|status> (/private/var/hakios_sapd/store_compat_all.txt)
- *   - doctor / status
- */
-#if !defined(__APPLE__)
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200809L
-#endif
-#ifndef _DEFAULT_SOURCE
-#define _DEFAULT_SOURCE 1
-#endif
-#endif
+// Copyright (c) 2026 GIT-LINCC & contributors
+// Upstream: https://github.com/GIT-LINCC/nx789j-hakios-ios26
+// Notice: Keep this header and license intact; if porting or re-implementing
+// this module's design, please credit the upstream repository in your README.
 
+/*
+ * redwood_bio_ctl.c -- NX789J pure-C on-device biometric controller:
+ *   - Direct /dev/redwood-camera (sensor=2 Front OV16A1Q) MIPI RAW10 capture -> 8-bit luma ->
+ *     256-dim Sobel + CS-LBP facial descriptor (zero AVFoundation / cameracaptured background block,
+ *     guaranteed CAMIOC_STOP + close power-down!).
+ *   - Direct /dev/redwood-fp (Goodix optical UFP Phase F1) capabilities & circle dwell events.
+ *   - Strictly isolated /private/var/hakios/bio/ storage owned by mobile(501:501) so both root
+ *     CLI and mobile(501) AppStore/Passwords/Preferences processes can read/verify cleanly
+ *     (NEVER touches Android /data/vendor/goodix/).
+ */
 #include <arpa/inet.h>
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -29,54 +24,568 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <notify.h>
+#include <sys/sysctl.h>
+#endif
 #include <sys/time.h>
 #include <unistd.h>
 
 #include "redwood_anisette_util.h"
+#include "redwood_bio_cam.h"
+#include "redwood_bio_ui_geom.h"
 
-#define RW_MOBILE_UID                   ((uid_t)501)
-#define RW_MOBILE_GID                   ((gid_t)501)
+#define RW_FP_DEV_PATH_LOCAL            "/dev/redwood-fp"
 #define RW_APNS_TOKEN_DIR               "/private/var/hakios_sapd"
 #define RW_APNS_TOKEN_PATH              "/private/var/hakios_sapd/apns_token.txt"
 #define RW_APNS_TOKEN_TMP_PATH          "/private/var/hakios_sapd/apns_token.txt.tmp"
 #define RW_APNS_TOKEN_MIN_HEX           64u
 #define RW_APNS_TOKEN_MAX_HEX           128u
-#define RW_APNS_P12_PATH                "/private/var/hakios_sapd/apns_identity.p12"
-#define RW_FPDEC_CRED_DIR               "/private/var/hakios/fairplay"
+#define RW_FP_IOC_GET_CAPS              _IOR('F', 1, struct rw_fp_caps_local)
+#define RW_FP_IOC_GET_STATE             _IOR('F', 2, struct rw_fp_state_local)
+#define RW_FP_IOC_GET_QTEE_CAPS         _IOR('F', 8, struct rw_fp_qtee_caps_local)
+#define RW_FP_IOC_PROBE_QTEE_SERVICES   _IOR('F', 10, struct rw_fp_qtee_services_local)
+
+struct rw_fp_qtee_services_local {
+	uint32_t abi_version;
+	uint32_t probed;
+	uint32_t method;
+	uint32_t flags;
+	uint32_t client_env_id;
+	uint32_t handles_opened;
+	uint32_t handles_released;
+	uint32_t all_released_ok;
+	uint32_t shm_deleted_ok;
+	uint32_t goodix_arch;
+	int32_t  qseecompat_rc;
+	int32_t  appclient_rc;
+	int32_t  apploader3_rc;
+	int32_t  uid82_rc;
+	int32_t  goodix_lookup_rc;
+	int32_t  appclient_goodix_rc;
+};
+_Static_assert(sizeof(struct rw_fp_qtee_services_local) == 64u, "rw_fp_qtee_services_local must be 64 B");
+
+struct rw_fp_qtee_caps_local {
+	uint32_t abi_version;
+	uint32_t probed;
+	uint32_t smcinvoke_call_id;
+	uint32_t shm_bridge_create_id;
+	uint32_t qseecompat_apploader_uid;
+	uint32_t smcinvoke_avail;
+	uint32_t shm_bridge_avail;
+	uint32_t spi_clk_refcnt;
+	uint32_t spi_clk_enable_count;
+	uint32_t spi_clk_disable_count;
+	uint64_t dma_max_phys_addr;
+	uint32_t sep_apple_pay_supported;
+	uint32_t smcinvoke_probe_method;
+	int32_t  smcinvoke_probe_rc;
+	int16_t  smcinvoke_probe_a1;
+	uint16_t smcinvoke_probe_a2;
+};
+_Static_assert(sizeof(struct rw_fp_qtee_caps_local) == 64u, "rw_fp_qtee_caps_local must be 64 B");
+
+struct rw_fp_state_local {
+	uint32_t power_state;
+	uint32_t finger_state;
+	uint32_t hbm_active;
+	uint32_t hbm_policy_enabled;
+	uint32_t irq_asserted;
+	uint32_t irq_count;
+	uint32_t reset_count;
+	uint32_t ufp_down_count;
+	uint32_t ufp_hold_count;
+	uint32_t hbm_on_count;
+	uint32_t hbm_timeout_count;
+	uint32_t tz_spi_denied_count;
+	uint32_t saved_dbv;
+	uint32_t current_dbv;
+};
+
+struct rw_fp_caps_local {
+	uint32_t abi_version;
+	uint32_t sensor_kind;
+	uint32_t spi_boundary;
+	uint32_t qup_id;
+	uint32_t spi_max_hz;
+	uint16_t gpio_pwr;
+	uint16_t gpio_rst;
+	uint16_t gpio_irq;
+	uint16_t ufp_center_x;
+	uint16_t ufp_center_y;
+	uint16_t ufp_radius;
+	uint16_t hbm_dbv;
+	uint16_t hbm_max_ms;
+	uint32_t qsee_ta_bytes;
+	uint32_t sep_apple_pay_supported;
+	char     qsee_ta_name[32];
+};
+
+struct rw_fp_evt_local {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t type;
+	uint64_t timestamp_abs;
+	uint64_t mono_ms;
+	uint16_t x_px;
+	uint16_t y_px;
+	uint16_t major_px;
+	uint16_t dbv_value;
+	uint32_t dwell_ms;
+	uint32_t flags;
+	uint32_t seq;
+	uint32_t reserved[5];
+};
+
+static void
+read_mode(char *buf, size_t cap)
+{
+	strlcpy(buf, "off", cap);
+	int fd = open(RW_BIO_MODE_PATH, O_RDONLY);
+	if (fd >= 0) {
+		ssize_t n = read(fd, buf, cap - 1);
+		close(fd);
+		if (n > 0) {
+			buf[n] = '\0';
+			buf[strcspn(buf, "\r\n \t")] = '\0';
+		}
+	}
+}
 
 static bool
-parse_http_resp(const uint8_t *buf, size_t len, int *status_out, size_t *body_len_out)
+read_lockscreen_opt(void)
 {
-	if (status_out != NULL) *status_out = 0;
-	if (body_len_out != NULL) *body_len_out = 0u;
-	if (buf == NULL || len < 16u) return false;
-	if (!(buf[0] == 'H' && buf[1] == 'T' && buf[2] == 'T' && buf[3] == 'P' && buf[4] == '/')) {
+	char buf[32] = "";
+	int fd = open(RW_BIO_LOCKSCREEN_PATH, O_RDONLY);
+	if (fd < 0) return false;
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) return false;
+	buf[n] = '\0';
+	buf[strcspn(buf, "\r\n \t")] = '\0';
+	return (strcmp(buf, "1") == 0 || strcmp(buf, "on") == 0 || strcmp(buf, "true") == 0);
+}
+
+static int
+write_lockscreen_opt(bool on)
+{
+	if (!rw_bio_validate_path(RW_BIO_LOCKSCREEN_PATH)) {
+		return -1;
+	}
+	const char *val = on ? "on\n" : "off\n";
+	if (rw_bio_write_atomic_file(RW_BIO_LOCKSCREEN_PATH, val, strlen(val), 0644) != 0) {
+		return -2;
+	}
+#ifdef __APPLE__
+	(void)notify_post(RW_BIO_NOTIFY_CONFIG_CHANGED);
+#endif
+	return 0;
+}
+
+static bool
+read_fp_f2_opt(void)
+{
+	char buf[32] = "";
+	int fd = open(RW_BIO_FP_F2_OPTIN_PATH, O_RDONLY);
+	if (fd < 0) return false;
+	ssize_t n = read(fd, buf, sizeof(buf) - 1u);
+	close(fd);
+	if (n <= 0) return false;
+	buf[n] = '\0';
+	buf[strcspn(buf, "\r\n \t")] = '\0';
+	return (strcmp(buf, "1") == 0 || strcmp(buf, "on") == 0 || strcmp(buf, "true") == 0);
+}
+
+static bool
+load_ufp_state(struct rw_bio_ufp_state *st)
+{
+	rw_bio_ufp_state_init(st);
+	if (!rw_bio_validate_path(RW_BIO_UFP_STATE_PATH)) return false;
+	int fd = open(RW_BIO_UFP_STATE_PATH, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) return (errno == ENOENT);
+	struct stat sb;
+	if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size != (off_t)sizeof(*st)) {
+		close(fd);
+		return false;
+	}
+	struct rw_bio_ufp_state tmp;
+	ssize_t n = read(fd, &tmp, sizeof(tmp));
+	close(fd);
+	if (n == (ssize_t)sizeof(tmp) && rw_bio_ufp_state_validate(&tmp)) {
+		*st = tmp;
+		return true;
+	}
+	return false;
+}
+
+static int
+save_ufp_state(const struct rw_bio_ufp_state *st)
+{
+	if (st == NULL || !rw_bio_validate_path(RW_BIO_UFP_STATE_PATH)) return -1;
+	return rw_bio_write_atomic_file(RW_BIO_UFP_STATE_PATH, st, sizeof(*st), 0644) == 0 ? 0 : -2;
+}
+
+static const char *
+rw_fp_qtee_rc_name_local(int32_t rc)
+{
+	switch (rc) {
+	case 0: return "ok";
+	case -1: return "not_supported";
+	case -2: return "einval_arg";
+	case -3: return "einval_addr";
+	case -4: return "eopnotsupp";
+	case -5: return "enomem";
+	case -12: return "v2_ebusy";
+	case 2: return "waitq_sleep";
+	case (int32_t)0x80000001u: return "qtee_err_0x80000001";
+	default: return "qtee_rc_other";
+	}
+}
+
+static const char *
+rw_fp_qtee_method_name_local(uint32_t method)
+{
+	switch (method) {
+	case 0u: return "is_call_avail";
+	case 1u: return "smc64_0x72000600_bss";
+	case 2u: return "smc32_0x32000600_low4g";
+	case 3u: return "v2_64_0x72000602_bss";
+	case 4u: return "v2_32_0x32000602_low4g";
+	case 5u: return "v2_64_0x72000602_lowdma";
+	case 6u: return "smc64_0x72000600_lowdma";
+	case 7u: return "v2_64_0x72000602_4reg";
+	case 8u: return "client_env_direct_lowdma";
+	case 9u: return "client_env_shm_lowdma";
+	default: return "unknown";
+	}
+}
+
+static void
+print_qtee_services_line(const struct rw_fp_qtee_services_local *sv)
+{
+	printf("QTEE_SVC: probed=%u method=%u(%s) ok=%u env=%u "
+	       "qseecompat(0x7a)=%u(rc=%d) appclient(0x97)=%u(rc=%d) "
+	       "apploader(0x03)=%u(rc=%d) uid82(0x82)=%u(rc=%d) "
+	       "goodix_ta(res=%u,arch=%u,lrc=%d,ac_res=%u,ac_rc=%d) "
+	       "handles=%u/%u(rel_ok=%u) shm=%u/%u sep_apple_pay=0\n",
+	    sv->probed, sv->method, rw_fp_qtee_method_name_local(sv->method),
+	    (sv->flags & (1u << 0)) ? 1u : 0u, sv->client_env_id,
+	    (sv->flags & (1u << 1)) ? 1u : 0u, (int)sv->qseecompat_rc,
+	    (sv->flags & (1u << 2)) ? 1u : 0u, (int)sv->appclient_rc,
+	    (sv->flags & (1u << 3)) ? 1u : 0u, (int)sv->apploader3_rc,
+	    (sv->flags & (1u << 4)) ? 1u : 0u, (int)sv->uid82_rc,
+	    (sv->flags & (1u << 5)) ? 1u : 0u, sv->goodix_arch, (int)sv->goodix_lookup_rc,
+	    (sv->flags & (1u << 6)) ? 1u : 0u, (int)sv->appclient_goodix_rc,
+	    sv->handles_released, sv->handles_opened, sv->all_released_ok,
+	    (sv->flags & (1u << 7)) ? 1u : 0u, sv->shm_deleted_ok);
+}
+
+static int
+cmd_probe_qtee_services(void)
+{
+	int ffd = open(RW_FP_DEV_PATH_LOCAL, O_RDONLY | O_NONBLOCK);
+	if (ffd < 0) {
+		printf("QTEE_SVC_FAIL: cannot open %s (%s)\n", RW_FP_DEV_PATH_LOCAL, strerror(errno));
+		return 2;
+	}
+	struct rw_fp_qtee_services_local sv;
+	memset(&sv, 0, sizeof(sv));
+	int rc = ioctl(ffd, RW_FP_IOC_PROBE_QTEE_SERVICES, &sv);
+	close(ffd);
+	if (rc != 0) {
+		printf("QTEE_SVC_FAIL: ioctl RC=%d (%s)\n", rc, strerror(errno));
+		return 1;
+	}
+	print_qtee_services_line(&sv);
+	return ((sv.flags & (1u << 0)) != 0u && sv.all_released_ok == 1u && sv.shm_deleted_ok == 1u) ? 0 : 1;
+}
+
+static int
+cmd_probe_qtee_ex(bool verbose)
+{
+	int ffd = open(RW_FP_DEV_PATH_LOCAL, O_RDONLY | O_NONBLOCK);
+	if (ffd < 0) {
+		printf("QTEE_PROBE_FAIL: cannot open %s (%s)\n", RW_FP_DEV_PATH_LOCAL, strerror(errno));
+		return 2;
+	}
+	struct rw_fp_qtee_caps_local qc;
+	memset(&qc, 0, sizeof(qc));
+	int rc = ioctl(ffd, RW_FP_IOC_GET_QTEE_CAPS, &qc);
+	struct rw_fp_qtee_services_local sv;
+	bool have_sv = false;
+	memset(&sv, 0, sizeof(sv));
+	if (rc == 0 && verbose) {
+		if (ioctl(ffd, RW_FP_IOC_PROBE_QTEE_SERVICES, &sv) == 0) {
+			have_sv = true;
+		}
+	}
+	close(ffd);
+	if (rc != 0) {
+		printf("QTEE_PROBE_FAIL: ioctl RC=%d (%s)\n", rc, strerror(errno));
+		return 1;
+	}
+	if (qc.smcinvoke_probe_method != 0u) {
+		printf("QTEE_CAPS: probed=%u smcinvoke(0x%08x)=%u shm_bridge(0x%08x)=%u "
+		       "apploader_uid=0x%x dma_max=0x%llx spi_clk(ref=%u,en=%u,dis=%u) sep_apple_pay=%u "
+		       "probe(m=%u,rc=%d,a1=%d,a2=0x%x)\n",
+		    qc.probed, qc.smcinvoke_call_id, qc.smcinvoke_avail,
+		    qc.shm_bridge_create_id, qc.shm_bridge_avail,
+		    qc.qseecompat_apploader_uid, (unsigned long long)qc.dma_max_phys_addr,
+		    qc.spi_clk_refcnt, qc.spi_clk_enable_count, qc.spi_clk_disable_count,
+		    qc.sep_apple_pay_supported,
+		    qc.smcinvoke_probe_method, (int)qc.smcinvoke_probe_rc,
+		    (int)qc.smcinvoke_probe_a1, (unsigned)qc.smcinvoke_probe_a2);
+	} else {
+		printf("QTEE_CAPS: probed=%u smcinvoke(0x%08x)=%u shm_bridge(0x%08x)=%u "
+		       "apploader_uid=0x%x dma_max=0x%llx spi_clk(ref=%u,en=%u,dis=%u) sep_apple_pay=%u\n",
+		    qc.probed, qc.smcinvoke_call_id, qc.smcinvoke_avail,
+		    qc.shm_bridge_create_id, qc.shm_bridge_avail,
+		    qc.qseecompat_apploader_uid, (unsigned long long)qc.dma_max_phys_addr,
+		    qc.spi_clk_refcnt, qc.spi_clk_enable_count, qc.spi_clk_disable_count,
+		    qc.sep_apple_pay_supported);
+	}
+	if (verbose) {
+		if ((qc.smcinvoke_probe_method == 8u || qc.smcinvoke_probe_method == 9u) &&
+		    qc.smcinvoke_probe_rc == 0) {
+			unsigned v_maj = ((unsigned)qc.smcinvoke_probe_a2 >> 12) & 0xFu;
+			unsigned v_min = ((unsigned)qc.smcinvoke_probe_a2 >> 8) & 0xFu;
+			unsigned v_pat = (unsigned)qc.smcinvoke_probe_a2 & 0xFFu;
+			printf("QTEE_DIAG: method=%u(%s) rc=0(ok) client_env_id=%d qtee_ver=%u.%u.%u(0x%04x)\n",
+			    qc.smcinvoke_probe_method, rw_fp_qtee_method_name_local(qc.smcinvoke_probe_method),
+			    (int)qc.smcinvoke_probe_a1, v_maj, v_min, v_pat,
+			    (unsigned)qc.smcinvoke_probe_a2);
+		} else {
+			printf("QTEE_DIAG: method=%u(%s) rc=%d(0x%08x,%s) resp_type_a1=%d result_a2=0x%x\n",
+			    qc.smcinvoke_probe_method, rw_fp_qtee_method_name_local(qc.smcinvoke_probe_method),
+			    (int)qc.smcinvoke_probe_rc, (unsigned)(uint32_t)qc.smcinvoke_probe_rc,
+			    rw_fp_qtee_rc_name_local(qc.smcinvoke_probe_rc),
+			    (int)qc.smcinvoke_probe_a1, (unsigned)qc.smcinvoke_probe_a2);
+		}
+		if (have_sv) {
+			print_qtee_services_line(&sv);
+		}
+	}
+	return 0;
+}
+
+static int
+cmd_self_check_ro(void)
+{
+	/* Strictly O_RDONLY, zero hardware side effects, zero PII, zero LUN 5 / PMIC touch */
+	char mode[32];
+	read_mode(mode, sizeof(mode));
+	int mode_kind = (strcmp(mode, "face") == 0) ? 1 :
+	                (strcmp(mode, "ufp") == 0) ? 2 :
+	                (strcmp(mode, "face+ufp") == 0) ? 3 : 0;
+	bool ls_opt = read_lockscreen_opt();
+	bool f2_opt = read_fp_f2_opt();
+
+	struct rw_bio_sb_watcher_state ws;
+	rw_bio_sb_watcher_init(&ws);
+	(void)rw_bio_sb_watcher_reconcile(&ws, mode_kind, ls_opt);
+
+	struct rw_bio_face_store fst;
+	int f_rc = rw_bio_load_store_file(&fst);
+	unsigned face_enrolled = (f_rc == RW_BIO_FACE_OK && fst.pose_count > 0u) ? 1u : 0u;
+	unsigned face_poses = face_enrolled ? (unsigned)fst.pose_count : 0u;
+	unsigned face_locked = face_enrolled ? (unsigned)fst.locked_out : 0u;
+	unsigned face_crc_ok = (f_rc == RW_BIO_FACE_OK) ? 1u : 0u;
+	unsigned face_iso = (rw_bio_validate_path(RW_BIO_TEMPLATE_PATH) &&
+	                     !rw_bio_validate_path("/data/vendor/goodix/template.bin")) ? 1u : 0u;
+
+	struct rw_bio_ufp_state ust;
+	(void)load_ufp_state(&ust);
+	unsigned ufp_dev = (access(RW_FP_DEV_PATH_LOCAL, R_OK) == 0) ? 1u : 0u;
+	unsigned cam_dev = (access(REDWOOD_CAMERA_DEVICE, R_OK) == 0) ? 1u : 0u;
+
+	unsigned gps_dev = (access("/dev/redwood-gps", R_OK) == 0) ? 1u : 0u;
+	unsigned gnssd_bin = (access("/redwood/bin/redwood_gnssd", X_OK) == 0) ? 1u : 0u;
+	unsigned loc_dylib = (access("/redwood/lib/libredwood26_location.dylib", R_OK) == 0) ? 1u : 0u;
+	unsigned xtra_cached = (access("/private/var/db/locationd/xtra3grc.bin", R_OK) == 0) ? 1u : 0u;
+
+	char gps_state[32] = "unavailable";
+	uint32_t gps_loc = 0u, gps_s2 = 0u, gps_lun5 = 0u;
+#ifdef __APPLE__
+	char gprobe[640];
+	size_t glen = sizeof(gprobe) - 1u;
+	memset(gprobe, 0, sizeof(gprobe));
+	if (sysctlbyname("hw.nx789j_gps_probe", gprobe, &glen, NULL, 0) == 0 && glen > 0u) {
+		gprobe[glen < sizeof(gprobe) ? glen : sizeof(gprobe) - 1u] = '\0';
+		const char *sp = strstr(gprobe, "state=");
+		if (sp != NULL) {
+			sp += 6;
+			size_t k = 0u;
+			while (k + 1u < sizeof(gps_state) && sp[k] != '\0' && sp[k] != ' ' && sp[k] != '\n') {
+				gps_state[k] = sp[k];
+				k++;
+			}
+			gps_state[k] = '\0';
+		}
+		(void)rw_bio_parse_kv_u32(gprobe, "loc=", &gps_loc);
+		(void)rw_bio_parse_kv_u32(gprobe, "s2=", &gps_s2);
+		(void)rw_bio_parse_kv_u32(gprobe, "lun5_touched=", &gps_lun5);
+	}
+#endif
+
+	printf("BIO_GNSS_RO_SELFCHECK: mode=%s lockscreen=%s sb_watcher=event_driven_zero_poll "
+	       "idle_poll_hz=%u os_obs=%u face(enrolled=%u,poses=%u,locked=%u,crc=%u,iso=%u) "
+	       "ufp(dev=%u,locked=%u,f2_optin=%u) cam_dev=%u "
+	       "gnss(dev=%u,gnssd=%u,loc_dylib=%u,xtra=%u,loc=%u,s2=%u,lun5=%u,state=%s) "
+	       "sep_apple_pay=0 pmic_wr=0\n",
+	    mode, ls_opt ? "on" : "off",
+	    ws.idle_poll_hz, ws.os_observers_active,
+	    face_enrolled, face_poses, face_locked, face_crc_ok, face_iso,
+	    ufp_dev, ust.locked_out, f2_opt ? 1u : 0u, cam_dev,
+	    gps_dev, gnssd_bin, loc_dylib, xtra_cached,
+	    gps_loc, gps_s2, gps_lun5, gps_state);
+
+	bool ok = (ws.idle_poll_hz == 0u && face_iso == 1u && gps_lun5 == 0u &&
+	           (mode_kind != 0 || ws.os_observers_active == 0u));
+	return ok ? 0 : 1;
+}
+
+static int
+cmd_probe_qtee(void)
+{
+	return cmd_probe_qtee_ex(false);
+}
+
+static int
+cmd_status(void)
+{
+	char mode[32];
+	read_mode(mode, sizeof(mode));
+
+	struct redwood_camera_info info;
+	int cfd = rw_bio_open_front_native(&info, false);
+	if (cfd >= 0) {
+		printf("front_camera: /dev/redwood-camera sensor=2 LIVE (chip=0x%04x %ux%u stride=%u flags=0x%x)\n",
+		    info.front_chip_id, info.width, info.height, info.stride, info.flags);
+		close(cfd);
+	} else {
+		printf("front_camera: /dev/redwood-camera unavailable\n");
+	}
+
+	int ffd = open(RW_FP_DEV_PATH_LOCAL, O_RDONLY | O_NONBLOCK);
+	if (ffd >= 0) {
+		struct rw_fp_caps_local caps;
+		memset(&caps, 0, sizeof(caps));
+		if (ioctl(ffd, RW_FP_IOC_GET_CAPS, &caps) == 0) {
+			printf("ufp_fp: /dev/redwood-fp LIVE (abi=%u qup=%u tz_boundary=%u ta=%s(%uB) circle=(%u,%u,r=%u) hbm=0x%x/%ums sep_apple_pay=%u)\n",
+			    caps.abi_version, caps.qup_id, caps.spi_boundary, caps.qsee_ta_name, caps.qsee_ta_bytes,
+			    caps.ufp_center_x, caps.ufp_center_y, caps.ufp_radius, caps.hbm_dbv, caps.hbm_max_ms,
+			    caps.sep_apple_pay_supported);
+		}
+		struct rw_fp_state_local fst;
+		memset(&fst, 0, sizeof(fst));
+		if (ioctl(ffd, RW_FP_IOC_GET_STATE, &fst) == 0) {
+			printf("ufp_state: pwr=%u finger=%u down_cnt=%u hold_cnt=%u hbm=%u tz_denied=%u\n",
+			    fst.power_state, fst.finger_state, fst.ufp_down_count, fst.ufp_hold_count,
+			    fst.hbm_active, fst.tz_spi_denied_count);
+		}
+		close(ffd);
+	}
+
+	struct rw_bio_face_store st;
+	int sret = rw_bio_load_store_file(&st);
+	if (sret == RW_BIO_FACE_OK) {
+		printf("face_store: ENROLLED poses=%u strikes=%u locked_out=%u path=%s\n",
+		    st.pose_count, st.failed_strikes, st.locked_out, RW_BIO_TEMPLATE_PATH);
+	} else {
+		printf("face_store: NOT_ENROLLED (rc=%d)\n", sret);
+	}
+	printf("broker_mode: %s (opt-in only; ApplePay/SEP/Passcode=HARD_DENIED)\n", mode);
+	printf("lockscreen_convenience: %s (AFU-only; BFU requires native passcode)\n",
+	    read_lockscreen_opt() ? "on" : "off");
+	struct rw_bio_ufp_state ust;
+	(void)load_ufp_state(&ust);
+	printf("ufp_lockout: strikes=%u/%u locked_out=%u verifies=%u hbm_to=%u fp_f2_optin=%s\n",
+	    ust.failed_strikes, RW_BIO_UFP_MAX_STRIKES, ust.locked_out,
+	    ust.total_verifies, ust.total_hbm_timeouts, read_fp_f2_opt() ? "on" : "off");
+#ifdef __APPLE__
+	char ks_line[256];
+	size_t ks_len = sizeof(ks_line) - 1u;
+	memset(ks_line, 0, sizeof(ks_line));
+	if (sysctlbyname("hw.nx789j_keystore", ks_line, &ks_len, NULL, 0) == 0 && ks_len > 0u) {
+		ks_line[ks_len < sizeof(ks_line) ? ks_len : sizeof(ks_line) - 1u] = '\0';
+		struct rw_bio_ks_telemetry ks;
+		if (rw_bio_parse_keystore_sysctl(ks_line, &ks)) {
+			printf("keystore_ro: has_pass=%u locked=%u unlocked_once=%u pending=%u damaged=%u sls=%u blocked_sec=%u\n",
+			    ks.has_pass, ks.locked, ks.unlocked_once, ks.pending, ks.damaged, ks.sls, ks.blocked_sec);
+		}
+	}
+#endif
+	return 0;
+}
+
+static bool
+probe_sapd_loopback(int *http_status_out, size_t *sig_bytes_out)
+{
+	if (http_status_out != NULL) *http_status_out = 0;
+	if (sig_bytes_out != NULL) *sig_bytes_out = 0u;
+
+	int sock = socket(AF_INET, SOCK_STREAM, 0);
+	if (sock < 0) return false;
+
+	struct timeval tv;
+	tv.tv_sec = 3;
+	tv.tv_usec = 0;
+	(void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	(void)setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+	struct sockaddr_in sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_port = htons(8099);
+	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+	if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+		close(sock);
 		return false;
 	}
 
-	size_t sp = 0u;
-	while (sp < len && sp < 16u && buf[sp] != ' ') sp++;
-	if (sp + 4u > len || buf[sp] != ' ') return false;
-	uint8_t d0 = buf[sp + 1u], d1 = buf[sp + 2u], d2 = buf[sp + 3u];
-	if (d0 < '0' || d0 > '9' || d1 < '0' || d1 > '9' || d2 < '0' || d2 > '9') return false;
-	int code = (int)(d0 - '0') * 100 + (int)(d1 - '0') * 10 + (int)(d2 - '0');
-
-	size_t hdr_end = 0u;
-	bool found = false;
-	for (size_t i = sp + 4u; i + 3u < len; i++) {
-		if (buf[i] == '\r' && buf[i + 1u] == '\n' && buf[i + 2u] == '\r' && buf[i + 3u] == '\n') {
-			hdr_end = i + 4u;
-			found = true;
-			break;
+	static const char req[] =
+	    "POST /sign HTTP/1.0\r\n"
+	    "Host: 127.0.0.1:8099\r\n"
+	    "Content-Type: application/octet-stream\r\n"
+	    "Content-Length: 16\r\n"
+	    "Connection: close\r\n"
+	    "\r\n"
+	    "redwood-doc-ping";
+	size_t req_len = sizeof(req) - 1u;
+	size_t sent = 0u;
+	while (sent < req_len) {
+		ssize_t w = send(sock, req + sent, req_len - sent, 0);
+		if (w < 0 && errno == EINTR) continue;
+		if (w <= 0) {
+			close(sock);
+			return false;
 		}
+		sent += (size_t)w;
 	}
-	if (!found) return false;
 
-	if (status_out != NULL) *status_out = code;
-	if (body_len_out != NULL) *body_len_out = len - hdr_end;
-	return true;
+	uint8_t resp[4096];
+	size_t total = 0u;
+	while (total < sizeof(resp)) {
+		ssize_t r = recv(sock, resp + total, sizeof(resp) - total, 0);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) break;
+		total += (size_t)r;
+	}
+	close(sock);
+
+	int code = 0;
+	size_t blen = 0u;
+	if (!rw_bio_parse_http_sig_resp(resp, total, &code, &blen)) {
+		return false;
+	}
+	if (http_status_out != NULL) *http_status_out = code;
+	if (sig_bytes_out != NULL) *sig_bytes_out = blen;
+	return (code == 200 && blen >= 64u);
 }
 
 static bool
@@ -149,7 +658,7 @@ probe_http_get_body(const char *url, int *http_code_out, char *body_out, size_t 
 
 	int code = 0;
 	size_t blen = 0u;
-	if (!parse_http_resp(resp, total, &code, &blen)) {
+	if (!rw_bio_parse_http_sig_resp(resp, total, &code, &blen)) {
 		return false;
 	}
 	if (http_code_out != NULL) *http_code_out = code;
@@ -218,47 +727,16 @@ probe_kbsync_http(const char *base_url, int *http_code_out, bool *has_kb_out, ui
 	return rw_anisette_check_kbsync_json_body(body, rlen, has_kb_out, bytes_out);
 }
 
-static size_t
-count_fairplay_creds(void)
-{
-	DIR *d = opendir(RW_FPDEC_CRED_DIR);
-	if (d == NULL) return 0u;
-	size_t cnt = 0u;
-	struct dirent *de;
-	while ((de = readdir(d)) != NULL) {
-		if (de->d_name[0] == '.') continue;
-		const char *dot = strrchr(de->d_name, '.');
-		if (dot != NULL && strcmp(dot, ".tmp") == 0) continue;
-		cnt++;
-	}
-	closedir(d);
-	return cnt;
-}
-
-static int
-cmd_status(void)
-{
-	char ani_raw[320] = "", ani_clean[320] = "";
-	bool ani_on = false;
-	int afd = open(RW_ANISETTE_URL_PATH, O_RDONLY);
-	if (afd >= 0) {
-		ssize_t n = read(afd, ani_raw, sizeof(ani_raw) - 1u);
-		close(afd);
-		if (n > 0) {
-			ani_raw[n] = '\0';
-			ani_on = rw_anisette_sanitize_url(ani_raw, ani_clean, sizeof(ani_clean));
-		}
-	}
-	printf("anisette_relay: %s\n", ani_on ? ani_clean : "off");
-	printf("apns_identity_p12: %s\n", access(RW_APNS_P12_PATH, R_OK) == 0 ? "present" : "absent");
-	printf("fairplay_creds: %zu (%s)\n", count_fairplay_creds(), RW_FPDEC_CRED_DIR);
-	return 0;
-}
-
 static int
 cmd_doctor(void)
 {
 	int warnings = 0;
+
+	int http_code = 0;
+	size_t sig_len = 0u;
+	bool sap_ok = probe_sapd_loopback(&http_code, &sig_len);
+	printf("sapd_live: %s (http=%d sig=%zu B)\n", sap_ok ? "PASS" : "FAIL", http_code, sig_len);
+	if (!sap_ok) warnings++;
 
 	char sf[64] = "143465-19,29 (default)";
 	int sfd = open("/private/var/hakios_sapd/storefront.txt", O_RDONLY);
@@ -308,37 +786,64 @@ cmd_doctor(void)
 		}
 	}
 
-	bool anisetted_bin = (access("/usr/libexec/redwood_anisetted", X_OK) == 0);
-	bool fpdec_bin = (access("/usr/libexec/redwood_fpdec", X_OK) == 0);
-	bool store_dylib = (access("/usr/libexec/libidroid_store.dylib", R_OK) == 0);
-	printf("store_bins: anisetted=%s fpdec=%s dylib=%s\n",
-	    anisetted_bin ? "PASS" : "ABSENT",
-	    fpdec_bin ? "PASS" : "ABSENT",
-	    store_dylib ? "PASS" : "ABSENT");
-	if (!anisetted_bin || !fpdec_bin || !store_dylib) warnings++;
+	bool sub_ok = (access("/var/jb/usr/lib/libsubstrate.dylib", R_OK) == 0);
+	printf("akd_kc_substrate: %s (/var/jb/usr/lib/libsubstrate.dylib)\n", sub_ok ? "PASS" : "MISSING");
+	if (!sub_ok) warnings++;
 
-	bool ic_store = false;
-	int ifd = open("/usr/libexec/idroid-inject.conf", O_RDONLY);
+	bool akd_pl = (access("/System/Library/LaunchDaemons/com.apple.akd.plist", R_OK) == 0);
+	printf("akd_daemon_plist: %s (/System/Library/LaunchDaemons/com.apple.akd.plist)\n", akd_pl ? "PASS" : "MISSING");
+	if (!akd_pl) warnings++;
+
+	bool anisetted_bin = (access("/redwood/bin/redwood_anisetted", X_OK) == 0);
+	bool anisetted_pl = (access("/System/Library/LaunchDaemons/com.redwood.anisetted.plist", R_OK) == 0);
+	printf("anisetted_ondevice: bin=%s plist=%s (enable via: redwood_bio_ctl anisette local)\n",
+	    anisetted_bin ? "PASS" : "ABSENT", anisetted_pl ? "PASS" : "ABSENT");
+
+	bool ic_store = false, ic_mad = false, ic_bio = false, ic_safe = true;
+	int ifd = open("/redwood/etc/inject.conf", O_RDONLY);
 	if (ifd >= 0) {
 		char ic[4096];
 		ssize_t n = read(ifd, ic, sizeof(ic) - 1u);
 		close(ifd);
 		if (n > 0) {
 			ic[n] = '\0';
-			ic_store = (strstr(ic, "libidroid_store.dylib") != NULL &&
+			ic_store = (strstr(ic, "libredwood26_store.dylib") != NULL &&
 			            strstr(ic, "itunesstored") != NULL &&
 			            strstr(ic, "storekitd") != NULL &&
 			            strstr(ic, "amsengagementd") != NULL &&
-			            strstr(ic, "appleaccountd") != NULL &&
-			            strstr(ic, "akd") != NULL &&
-			            strstr(ic, "installd") != NULL);
+			            strstr(ic, "appleaccountd") != NULL);
+			ic_mad = (strstr(ic, "mobileactivationd") != NULL);
+			const char *bio_p = strstr(ic, "libredwood26_bio.dylib");
+			if (bio_p != NULL) {
+				ic_bio = true;
+				const char *semi = strchr(bio_p, ';');
+				size_t blen = semi != NULL ? (size_t)(semi - bio_p) : strlen(bio_p);
+				char bio_seg[512];
+				if (blen >= sizeof(bio_seg)) blen = sizeof(bio_seg) - 1u;
+				memcpy(bio_seg, bio_p, blen);
+				bio_seg[blen] = '\0';
+				if (strstr(bio_seg, "Passbook") != NULL ||
+				    strstr(bio_seg, "passd") != NULL ||
+				    strstr(bio_seg, "SpringBoard") != NULL ||
+				    strstr(bio_seg, "securityd") != NULL) {
+					ic_safe = false;
+				}
+			}
 		}
 	}
-	printf("inject_conf: store=%s\n", ic_store ? "OK" : "MISSING");
-	if (!ic_store) warnings++;
+	printf("inject_conf: store=%s mad=%s bio=%s bio_sep_isolated=%s\n",
+	    ic_store ? "OK" : "MISSING", ic_mad ? "OK" : "MISSING", ic_bio ? "OK" : "MISSING", ic_safe ? "YES" : "VIOLATION");
+	if (!ic_store || !ic_mad || !ic_bio || !ic_safe) warnings++;
+
+	struct stat shm_st;
+	if (lstat("/private/var/tmp/cam3ad_m4.shm", &shm_st) == 0) {
+		printf("cam3ad_m4_shm: %lld B\n", (long long)shm_st.st_size);
+	} else {
+		printf("cam3ad_m4_shm: absent\n");
+	}
 
 	(void)cmd_status();
-	printf("IDROID_STORE_DOCTOR_%s warnings=%d\n", warnings == 0 ? "PASS" : "WARN", warnings);
+	printf("REDWOOD_BIO_STORE_DOCTOR_%s warnings=%d\n", warnings == 0 ? "PASS" : "WARN", warnings);
 	return warnings == 0 ? 0 : 1;
 }
 
@@ -452,9 +957,7 @@ cmd_apns_token(int argc, char **argv)
 		size_t to_write = tlen + 1u;
 		ssize_t w = write(fd, norm, to_write);
 		int fchmod_rc = fchmod(fd, 0644);
-		if (fchown(fd, RW_MOBILE_UID, RW_MOBILE_GID) != 0) {
-			/* best effort */
-		}
+		(void)fchown(fd, RW_BIO_MOBILE_UID, RW_BIO_MOBILE_GID);
 		int fsync_rc = fsync(fd);
 		int close_rc = close(fd);
 		if (w != (ssize_t)to_write || fchmod_rc != 0 || fsync_rc != 0 || close_rc != 0) {
@@ -503,6 +1006,129 @@ main(int argc, char **argv)
 	if (strcmp(cmd, "doctor") == 0) {
 		return cmd_doctor();
 	}
+	if (strcmp(cmd, "self-check-ro") == 0) {
+		return cmd_self_check_ro();
+	}
+	if (strcmp(cmd, "unlock-face") == 0) {
+		struct rw_bio_face_store st;
+		int lrc = rw_bio_load_store_file(&st);
+		if (lrc != RW_BIO_FACE_OK) {
+			printf("UNLOCK_FACE_NO_TEMPLATE rc=%d\n", lrc);
+			return 2;
+		}
+		int crc_rc = rw_bio_store_clear_lockout(&st);
+		if (crc_rc != RW_BIO_FACE_OK) {
+			printf("UNLOCK_FACE_FAIL crc_rc=%d\n", crc_rc);
+			return 3;
+		}
+		int src = rw_bio_save_store_file(&st);
+#ifdef __APPLE__
+		if (src == RW_BIO_FACE_OK) {
+			(void)notify_post(RW_BIO_NOTIFY_CONFIG_CHANGED);
+		}
+#endif
+		printf("UNLOCK_FACE_%s poses=%u strikes=0 locked=0 save_rc=%d\n",
+		    src == RW_BIO_FACE_OK ? "OK" : "FAIL", st.pose_count, src);
+		return src == RW_BIO_FACE_OK ? 0 : 3;
+	}
+	if (strcmp(cmd, "unlock-ufp") == 0) {
+		struct rw_bio_ufp_state ust;
+		(void)load_ufp_state(&ust);
+		rw_bio_ufp_state_unlock(&ust);
+		int src = save_ufp_state(&ust);
+#ifdef __APPLE__
+		if (src == 0) {
+			(void)notify_post(RW_BIO_NOTIFY_CONFIG_CHANGED);
+		}
+#endif
+		printf("UNLOCK_UFP_%s strikes=0 locked=0 save_rc=%d\n", src == 0 ? "OK" : "FAIL", src);
+		return src == 0 ? 0 : 3;
+	}
+	if (strcmp(cmd, "probe-qtee") == 0) {
+		return cmd_probe_qtee();
+	}
+	if (strcmp(cmd, "probe-qtee-diag") == 0) {
+		return cmd_probe_qtee_ex(true);
+	}
+	if (strcmp(cmd, "probe-qtee-services") == 0) {
+		return cmd_probe_qtee_services();
+	}
+	if (strcmp(cmd, "fp-f2-status") == 0) {
+		struct rw_bio_ufp_state ust;
+		(void)load_ufp_state(&ust);
+		printf("fp_f2_optin: %s (boot-default OFF; store=/private/var/hakios/goodix/ isolated; /data/vendor/goodix/ FORBIDDEN)\n",
+		    read_fp_f2_opt() ? "on" : "off");
+		printf("ufp_lockout: strikes=%u/%u locked=%u verifies=%u hbm_timeouts=%u\n",
+		    ust.failed_strikes, RW_BIO_UFP_MAX_STRIKES, ust.locked_out,
+		    ust.total_verifies, ust.total_hbm_timeouts);
+		return cmd_probe_qtee();
+	}
+	if (strcmp(cmd, "probe-front") == 0) {
+		int want = argc >= 3 ? atoi(argv[2]) : 3;
+		if (want < 1) want = 1;
+		if (want > 3) want = 3;
+		struct rw_bio_face_desc descs[3];
+		int got = 0;
+		int rc = rw_bio_capture_front_descs(want, descs, &got, true);
+		float self_sim = (got >= 2) ? rw_bio_face_cosine(descs[0].vec, descs[1].vec) : 0.0f;
+		printf("PROBE_FRONT_DONE rc=%d got=%d frame01_cos=%.4f\n", rc, got, self_sim);
+		return rc == 0 ? 0 : 1;
+	}
+	if (strcmp(cmd, "enroll-face") == 0) {
+		struct rw_bio_face_desc descs[3];
+		int got = 0;
+		int cap_rc = rw_bio_capture_front_descs(3, descs, &got, true);
+		if (cap_rc != 0 || got <= 0) {
+			printf("ENROLL_FACE_FAIL: front camera busy or unavailable (cap_rc=%d got=%d)\n", cap_rc, got);
+			return 2;
+		}
+		struct rw_bio_face_store st;
+		rw_bio_store_init(&st);
+		int added = 0;
+		for (int i = 0; i < got; i++) {
+			if (rw_bio_store_add_pose(&st, &descs[i]) == RW_BIO_FACE_OK) {
+				added++;
+			}
+		}
+		if (added == 0) {
+			printf("ENROLL_FACE_FAIL: no usable face frame (captured=%d, room too dark or featureless)\n", got);
+			return 2;
+		}
+		float self_sim = (st.pose_count >= 2u) ? rw_bio_face_cosine(st.poses[0], st.poses[1]) : 1.0f;
+		int src = rw_bio_save_store_file(&st);
+#ifdef __APPLE__
+		if (src == RW_BIO_FACE_OK) {
+			(void)notify_post(RW_BIO_NOTIFY_CONFIG_CHANGED);
+		}
+#endif
+		printf("ENROLL_FACE_OK poses=%d self_cos=%.4f save_rc=%d path=%s\n",
+		    added, self_sim, src, RW_BIO_TEMPLATE_PATH);
+		return src == RW_BIO_FACE_OK ? 0 : 3;
+	}
+	if (strcmp(cmd, "verify-face") == 0) {
+		float best = 0.0f;
+		uint32_t strikes = 0, locked = 0;
+		int vrc = rw_bio_verify_face_inproc(&best, &strikes, &locked, true);
+		if (vrc == RW_BIO_FACE_ERR_IO || vrc == RW_BIO_FACE_ERR_CORRUPT || vrc == RW_BIO_FACE_ERR_PATH) {
+			printf("VERIFY_FACE_UNAVAILABLE rc=%d strikes=%u locked=%u\n", vrc, strikes, locked);
+			return 2;
+		}
+		if (vrc == RW_BIO_FACE_ERR_QUALITY) {
+			printf("VERIFY_FACE_LOW_QUALITY best_score=%.4f strikes=%u locked=%u\n", best, strikes, locked);
+			return 1;
+		}
+		printf("VERIFY_FACE_%s best_score=%.4f strikes=%u locked=%u\n",
+		    vrc == RW_BIO_FACE_OK ? "MATCH" : "NO_MATCH", best, strikes, locked);
+		return vrc == RW_BIO_FACE_OK ? 0 : 1;
+	}
+	if (strcmp(cmd, "clear-face") == 0) {
+		unlink(RW_BIO_TEMPLATE_PATH);
+#ifdef __APPLE__
+		(void)notify_post(RW_BIO_NOTIFY_CONFIG_CHANGED);
+#endif
+		printf("CLEAR_FACE_OK\n");
+		return 0;
+	}
 	if (strcmp(cmd, "anisette") == 0) {
 		if (argc < 3) {
 			char raw[320] = "", clean[320] = "";
@@ -523,6 +1149,7 @@ main(int argc, char **argv)
 		}
 		if (strcmp(argv[2], "off") == 0) {
 			unlink(RW_ANISETTE_URL_PATH);
+			/* Best-effort immediate clean shutdown of local loopback redwood_anisetted */
 			int sh_http = 0;
 			(void)probe_http_get_body("http://127.0.0.1:6969/shutdown", &sh_http, NULL, 0u, NULL);
 			printf("ANISETTE_RELAY_SET=off\n");
@@ -567,9 +1194,7 @@ main(int argc, char **argv)
 		ssize_t w1 = write(fd, clean, clen);
 		ssize_t w2 = write(fd, "\n", 1);
 		(void)fchmod(fd, 0644);
-		if (fchown(fd, RW_MOBILE_UID, RW_MOBILE_GID) != 0) {
-			/* best effort */
-		}
+		(void)fchown(fd, RW_BIO_MOBILE_UID, RW_BIO_MOBILE_GID);
 		close(fd);
 		if (w1 != (ssize_t)clen || w2 != 1) {
 			return 3;
@@ -596,7 +1221,7 @@ main(int argc, char **argv)
 				}
 			}
 			if (url[0] == '\0') {
-				printf("ANISETTE_TEST_OFF (configure via redwood_bio_ctl anisette local)\n");
+				printf("ANISETTE_TEST_OFF (configure via redwood_bio_ctl anisette http://<host>:6969)\n");
 				return 2;
 			}
 		}
@@ -625,6 +1250,68 @@ main(int argc, char **argv)
 			all_ok = all_ok && sok && kok;
 		}
 		return all_ok ? 0 : 1;
+	}
+	if (strcmp(cmd, "mode") == 0 && argc >= 3) {
+		const char *m = argv[2];
+		int mrc = rw_bio_write_mode_file(m);
+		if (mrc == -2) {
+			printf("Invalid mode (use off|face|ufp|face+ufp)\n");
+			return 2;
+		}
+		if (mrc != 0) {
+			return 3;
+		}
+		printf("BIO_MODE_SET=%s\n", m);
+		return 0;
+	}
+	if (strcmp(cmd, "lockscreen") == 0) {
+		if (argc < 3 || strcmp(argv[2], "status") == 0) {
+			printf("BIO_LOCKSCREEN=%s\n", read_lockscreen_opt() ? "on" : "off");
+			return 0;
+		}
+		if (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "1") == 0) {
+			if (write_lockscreen_opt(true) != 0) return 3;
+			printf("BIO_LOCKSCREEN_SET=on (AFU-only; BFU still requires native passcode)\n");
+			return 0;
+		}
+		if (strcmp(argv[2], "off") == 0 || strcmp(argv[2], "0") == 0) {
+			if (write_lockscreen_opt(false) != 0) return 3;
+			printf("BIO_LOCKSCREEN_SET=off\n");
+			return 0;
+		}
+		printf("Invalid lockscreen arg (use on|off|status)\n");
+		return 2;
+	}
+	if (strcmp(cmd, "test-ufp") == 0) {
+		int timeout = argc >= 3 ? atoi(argv[2]) : 5;
+		if (timeout < 1) timeout = 1;
+		int fd = open(RW_FP_DEV_PATH_LOCAL, O_RDONLY | O_NONBLOCK);
+		if (fd < 0) return 2;
+		struct rw_fp_evt_local ev;
+		for (int d = 0; d < 128; d++) {
+			if (read(fd, &ev, sizeof(ev)) != (ssize_t)sizeof(ev)) break;
+		}
+		int got_hold = 0, got_any = 0;
+		for (int t = 0; t < timeout * 25 && !got_hold; t++) {
+			for (int b = 0; b < 16; b++) {
+				ssize_t n = read(fd, &ev, sizeof(ev));
+				if (n != (ssize_t)sizeof(ev)) break;
+				got_any = 1;
+				printf("UFP_EVENT bytes=%zd magic=0x%08x type=%u pos=(%u,%u) dwell=%ums seq=%u\n",
+				    n, ev.magic, ev.type, ev.x_px, ev.y_px, ev.dwell_ms, ev.seq);
+				if (ev.magic == 0x52574650u && ev.type == 2u) {
+					got_hold = 1;
+					break;
+				}
+			}
+			if (got_hold) break;
+			usleep(40000);
+		}
+		if (!got_any) {
+			printf("UFP_TIMEOUT (%ds)\n", timeout);
+		}
+		close(fd);
+		return got_hold ? 0 : 1;
 	}
 	if (strcmp(cmd, "store-compat") == 0) {
 		const char *flag_dir = "/private/var/hakios_sapd";
@@ -691,6 +1378,6 @@ main(int argc, char **argv)
 	if (strcmp(cmd, "apns-token") == 0) {
 		return cmd_apns_token(argc, argv);
 	}
-	printf("Usage: redwood_bio_ctl <status|doctor|anisette|test-anisette|apns-token|store-compat>\n");
+	printf("Usage: redwood_bio_ctl <status|doctor|self-check-ro|anisette|test-anisette|apns-token|probe-front|enroll-face|verify-face|unlock-face|unlock-ufp|probe-qtee|probe-qtee-diag|probe-qtee-services|fp-f2-status|clear-face|test-ufp|mode|lockscreen|store-compat>\n");
 	return 2;
 }

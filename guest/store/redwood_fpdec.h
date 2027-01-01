@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 GIT-LINCC & contributors
+// Upstream: https://github.com/GIT-LINCC/nx789j-hakios-ios26
+// Notice: Keep this header and license intact; if porting or re-implementing
+// this module's design, please credit the upstream repository in your README.
+
 /*
- * redwood_fpdec.h -- On-device pure-C FairPlay cryptid=1 offline decryptor.
+ * redwood_fpdec.h -- NX789J on-device pure-C FairPlay cryptid=1 offline decryptor.
  *
  * Zero Python dependencies, zero PrivateFrameworks, 4 KB streaming low-memory I/O.
  * Supports:
  *   - Raw 16-byte credential.bin (model_key = cred ^ 0x30)
  *   - 32-hex ASCII credential text files
- *   - FPSENR2 (4184 B), FPSENR1 / FPS26A4 (4176 B) enrollment models
+ *   - DrWhax/unfairplay FPSENR2 (4184 B), FPSENR1 / FPS26A4 (4176 B) enrollment models
  *   - Thin arm64/arm64e (0xFEEDFACF) and FAT32/FAT64 (0xCAFEBABE / 0xCAFEBABF) Mach-O
  *   - SUPF v3 (32 B arch header + 20 B signature SHA-1) and v5 (12 B arch header)
  *   - Bundle traversal via SC_Info/Manifest.plist + recursive Frameworks/PlugIns scan
- *   - Atomic tmp -> in-process ad-hoc resign (preserving entitlements & TeamID) -> rename
+ *   - Atomic tmp -> ldid entitlements-preserving resign -> rename (fresh inode for XNU cs_blobs)
  */
 #ifndef REDWOOD_FPDEC_H
 #define REDWOOD_FPDEC_H
@@ -42,9 +47,13 @@ extern "C" {
 
 #define RW_FPDEC_DEFAULT_CRED_DIR     "/private/var/hakios/fairplay"
 #define RW_FPDEC_DEFAULT_APPS_ROOT    "/private/var/containers/Bundle/Application"
+#define RW_FPDEC_DEFAULT_LDID_PATH    "/var/jb/usr/bin/ldid"
+#define RW_FPDEC_DEFAULT_KERNEL_DEV   "/dev/hakios_fp"
 
 typedef enum {
-	RW_FPDEC_BACKEND_OFFLINE = 0,  /* Offline 4 KB CommonCrypto streaming decrypt + ad-hoc resign */
+	RW_FPDEC_BACKEND_AUTO = 0,     /* Register into /dev/hakios_fp if available, else offline decrypt */
+	RW_FPDEC_BACKEND_KERNEL = 1,   /* Require /dev/hakios_fp (fail-closed, zero disk writes) */
+	RW_FPDEC_BACKEND_OFFLINE = 2,  /* Force legacy offline disk decrypt + optional ldid resign */
 } rw_fpdec_backend_t;
 
 typedef enum {
@@ -187,6 +196,11 @@ rw_fpdec_err_t rw_fpdec_decrypt_buffer(uint8_t *macho_buf, size_t macho_len,
     const uint8_t *supf_buf, size_t supf_len,
     const rw_fpdec_cred_t *cred, uint64_t *pages_out);
 
+/* Spawn timeout & resign fail-closed decision helpers (pure, thread-safe) */
+int64_t rw_fpdec_spawn_deadline_ms(int64_t now_ms, int64_t timeout_ms);
+long rw_fpdec_spawn_next_nap_ms(long cur_ms);
+bool rw_fpdec_resign_should_abort_on_extract(int extract_rc);
+
 /* CodeDirectory identifier extraction & resign fallback helpers (pure, thread-safe) */
 bool rw_fpdec_ident_is_valid(const char *ident);
 rw_fpdec_err_t rw_fpdec_extract_cd_ident_buf(const uint8_t *buf, size_t len,
@@ -207,22 +221,22 @@ rw_fpdec_err_t rw_fpdec_extract_ent_teamid(const uint8_t *buf, size_t len,
 rw_fpdec_err_t rw_fpdec_stamp_cd_teamid_file(const char *macho_path,
     const char *teamid);
 
-/* Streaming offline file decryption + in-process ad-hoc resign */
+/* Streaming file decryption or in-kernel /dev/hakios_fp pager registration */
 rw_fpdec_err_t rw_fpdec_decrypt_file_atomic_ex(const char *macho_path,
     const uint8_t *sinf_buf, size_t sinf_len,
     const uint8_t *supf_buf, size_t supf_len,
     const uint8_t *supf_v3_buf, size_t supf_v3_len,
     const rw_fpdec_cred_t *creds, size_t cred_count,
-    bool resign, bool dry_run,
-    rw_fpdec_backend_t backend,
-    uint64_t *pages_out, bool *unmatched_out);
+    const char *ldid_path, bool dry_run,
+    rw_fpdec_backend_t backend, const char *kernel_dev_path,
+    uint64_t *pages_out, bool *unmatched_out, bool *kernel_registered_out);
 
 rw_fpdec_err_t rw_fpdec_decrypt_file_atomic(const char *macho_path,
     const uint8_t *sinf_buf, size_t sinf_len,
     const uint8_t *supf_buf, size_t supf_len,
     const uint8_t *supf_v3_buf, size_t supf_v3_len,
     const rw_fpdec_cred_t *creds, size_t cred_count,
-    bool resign, bool dry_run,
+    const char *ldid_path, bool dry_run,
     uint64_t *pages_out, bool *unmatched_out);
 
 #ifdef __cplusplus
