@@ -12679,6 +12679,269 @@ rw_install_appstore_ui_hooks(void)
 	}
 }
 
+
+}
+
+/*
+ * Align AKAppleIDSession header dictionaries for GSA hosts (gsa/gsas/idmsa.apple.com,
+ * including AppStore RemoteUI trustedDeviceSecondaryAuth) and HTTPS *.icloud.com requests
+ * in rw_proc_wants_icloud_identity_align() daemons. Ensures X-MMe-Client-Info / Device-Id /
+ * X-Apple-I-MD* match the redwood_anisetted identity so neither GSA 2FA RUI nor escrowproxy
+ * rejects mismatched headers.
+ */
+static NSDictionary *
+rw_align_appleid_headers_dict(NSDictionary *hdrsIn, NSString *urlCopy, const char *hookTag)
+{
+	if (urlCopy == nil || !rw_url_wants_aligned_identity(urlCopy.UTF8String) ||
+	    rw_anisette_configured_url() == nil) {
+		return hdrsIn;
+	}
+	bool isIcloud = rw_proc_wants_icloud_identity_align(g_proc) &&
+	    rw_url_is_icloud_host_for_proc(g_proc, urlCopy.UTF8String);
+	bool hasMd = ([hdrsIn isKindOfClass:[NSDictionary class]] &&
+	    rw_dict_get_key_ci(hdrsIn, @"X-Apple-I-MD") != nil &&
+	    rw_dict_get_key_ci(hdrsIn, @"X-Apple-I-MD-M") != nil);
+	NSString *gsaCi = nil;
+	NSString *gsaDevId = nil;
+	NSString *gsaLu = nil;
+	NSDictionary *freshAni = nil;
+	if (!hasMd) {
+		freshAni = rw_fetch_anisette_headers_ex(true);
+		if ([freshAni isKindOfClass:[NSDictionary class]]) {
+			id ciObj = freshAni[@"X-Redwood-GSA-Client-Info"];
+			id didObj = freshAni[@"X-Redwood-GSA-Device-Id"];
+			id luObj = freshAni[@"X-Apple-I-MD-LU"];
+			if ([ciObj isKindOfClass:[NSString class]] && [(NSString *)ciObj length] > 0) {
+				gsaCi = (NSString *)ciObj;
+			}
+			if ([didObj isKindOfClass:[NSString class]] && [(NSString *)didObj length] > 0) {
+				gsaDevId = (NSString *)didObj;
+			}
+			if ([luObj isKindOfClass:[NSString class]] && [(NSString *)luObj length] > 0) {
+				gsaLu = (NSString *)luObj;
+			}
+		}
+	}
+	if (gsaCi == nil || gsaDevId == nil) {
+		(void)rw_get_cached_gsa_identity(&gsaCi, &gsaDevId, &gsaLu);
+	}
+	if (gsaCi.length == 0 || gsaDevId.length == 0) {
+		return hdrsIn;
+	}
+	NSMutableDictionary *m = [hdrsIn isKindOfClass:[NSDictionary class]]
+	    ? [hdrsIn mutableCopy]
+	    : [NSMutableDictionary dictionaryWithCapacity:10];
+	bool hasClientUdid = (rw_dict_get_key_ci(m, @"X-Client-UDID") != nil);
+	rw_dict_set_key_ci(m, @"X-MMe-Client-Info", gsaCi);
+	rw_dict_set_key_ci(m, @"X-Mme-Device-Id", gsaDevId);
+	rw_dict_set_key_ci(m, @"X-Apple-I-Provisioning-Device-Id", gsaDevId);
+	if (isIcloud) {
+		rw_dict_set_key_ci(m, @"Device-UDID", gsaDevId);
+		rw_dict_set_key_ci(m, @"X-Apple-Device-Id", gsaDevId);
+		if (hasClientUdid) {
+			rw_dict_set_key_ci(m, @"X-Client-UDID", gsaDevId);
+		}
+	}
+	if (gsaLu.length > 0) {
+		rw_dict_set_key_ci(m, @"X-Apple-I-MD-LU", gsaLu);
+	}
+	if (!hasMd && [freshAni isKindOfClass:[NSDictionary class]]) {
+		static NSString *const kAniKeys[] = {
+			@"X-Apple-I-MD", @"X-Apple-I-MD-M", @"X-Apple-I-MD-RINFO",
+		};
+		for (size_t i = 0; i < sizeof(kAniKeys) / sizeof(kAniKeys[0]); i++) {
+			id v = freshAni[kAniKeys[i]];
+			if ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0) {
+				rw_dict_set_key_ci(m, kAniKeys[i], (NSString *)v);
+			}
+		}
+	}
+	if (!isIcloud || __atomic_fetch_add(&g_icloud_align_log_cnt, 1u, __ATOMIC_RELAXED) < 20u) {
+		rw_gsa_diag_append(hookTag, urlCopy.UTF8String, NULL, 0, 1);
+	}
+	return [m copy];
+}
+
+static NSDictionary *(*orig_ak_sess_appleid_hdrs_sync)(id, SEL, id);
+static NSDictionary *
+hook_ak_sess_appleid_hdrs_sync(id self, SEL _cmd, id req)
+{
+	NSDictionary *(*orig_fn)(id, SEL, id) =
+	    __atomic_load_n(&orig_ak_sess_appleid_hdrs_sync, __ATOMIC_ACQUIRE);
+	NSDictionary *hdrs = orig_fn != NULL ? orig_fn(self, _cmd, req) : nil;
+	if ([req isKindOfClass:[NSURLRequest class]]) {
+		NSString *u = [(NSURLRequest *)req URL].absoluteString;
+		if (u != nil && rw_url_wants_aligned_identity(u.UTF8String)) {
+			return rw_align_appleid_headers_dict(hdrs, u, "AKSessSync");
+		}
+	}
+	return hdrs;
+}
+
+static void (*orig_ak_sess_appleid_hdrs_async)(id, SEL, id, id, id, void (^)(BOOL, NSDictionary *));
+static void
+hook_ak_sess_appleid_hdrs_async(id self, SEL _cmd, id session, id task, id response,
+    void (^completionHandler)(BOOL, NSDictionary *))
+{
+	void (*orig_fn)(id, SEL, id, id, id, void (^)(BOOL, NSDictionary *)) =
+	    __atomic_load_n(&orig_ak_sess_appleid_hdrs_async, __ATOMIC_ACQUIRE);
+	if (orig_fn == NULL) {
+		if (completionHandler != nil) {
+			completionHandler(NO, nil);
+		}
+		return;
+	}
+	NSString *taskUrlStr = nil;
+	if (rw_anisette_configured_url() != nil && completionHandler != nil && task != nil) {
+		id req = nil;
+		if ([task respondsToSelector:@selector(currentRequest)]) {
+			req = ((id (*)(id, SEL))objc_msgSend)(task, @selector(currentRequest));
+		}
+		if (req == nil && [task respondsToSelector:@selector(originalRequest)]) {
+			req = ((id (*)(id, SEL))objc_msgSend)(task, @selector(originalRequest));
+		}
+		if ([req isKindOfClass:[NSURLRequest class]]) {
+			taskUrlStr = [(NSURLRequest *)req URL].absoluteString;
+		}
+	}
+	if (taskUrlStr == nil || !rw_url_wants_aligned_identity(taskUrlStr.UTF8String)) {
+		orig_fn(self, _cmd, session, task, response, completionHandler);
+		return;
+	}
+	void (^cb)(BOOL, NSDictionary *) = [completionHandler copy];
+	NSString *urlCopy = [taskUrlStr copy];
+	orig_fn(self, _cmd, session, task, response, ^(BOOL shouldRetry, NSDictionary *hdrsIn) {
+		if (shouldRetry || [hdrsIn isKindOfClass:[NSDictionary class]]) {
+			NSDictionary *aligned = rw_align_appleid_headers_dict(hdrsIn, urlCopy, "AKSessCtx");
+			cb(shouldRetry, aligned);
+			return;
+		}
+		cb(shouldRetry, hdrsIn);
+	});
+}
+
+/*
+ * iOS 26 CFNetwork local authenticator prefers
+ * -URLSession:task:getAppleIDRequestOrHeadersForResponse:completionHandler:
+ * with block type v@?B@"NSDictionary"@"NSURLRequest" (verified in 23G90 AuthKit).
+ */
+static void (*orig_ak_sess_appleid_req_or_hdrs_async)(id, SEL, id, id, id,
+    void (^)(BOOL, NSDictionary *, NSURLRequest *));
+static void
+hook_ak_sess_appleid_req_or_hdrs_async(id self, SEL _cmd, id session, id task, id response,
+    void (^completionHandler)(BOOL, NSDictionary *, NSURLRequest *))
+{
+	void (*orig_fn)(id, SEL, id, id, id, void (^)(BOOL, NSDictionary *, NSURLRequest *)) =
+	    __atomic_load_n(&orig_ak_sess_appleid_req_or_hdrs_async, __ATOMIC_ACQUIRE);
+	if (orig_fn == NULL) {
+		if (completionHandler != nil) {
+			completionHandler(NO, nil, nil);
+		}
+		return;
+	}
+	NSString *taskUrlStr = nil;
+	if (rw_anisette_configured_url() != nil && completionHandler != nil && task != nil) {
+		id req = nil;
+		if ([task respondsToSelector:@selector(currentRequest)]) {
+			req = ((id (*)(id, SEL))objc_msgSend)(task, @selector(currentRequest));
+		}
+		if (req == nil && [task respondsToSelector:@selector(originalRequest)]) {
+			req = ((id (*)(id, SEL))objc_msgSend)(task, @selector(originalRequest));
+		}
+		if ([req isKindOfClass:[NSURLRequest class]]) {
+			taskUrlStr = [(NSURLRequest *)req URL].absoluteString;
+		}
+	}
+	if (taskUrlStr == nil || !rw_url_wants_aligned_identity(taskUrlStr.UTF8String)) {
+		orig_fn(self, _cmd, session, task, response, completionHandler);
+		return;
+	}
+	void (^cb)(BOOL, NSDictionary *, NSURLRequest *) = [completionHandler copy];
+	NSString *urlCopy = [taskUrlStr copy];
+	orig_fn(self, _cmd, session, task, response,
+	    ^(BOOL shouldRetry, NSDictionary *hdrsIn, NSURLRequest *reqIn) {
+		NSDictionary *hdrsOut = hdrsIn;
+		NSURLRequest *reqOut = reqIn;
+		if (shouldRetry || [hdrsIn isKindOfClass:[NSDictionary class]]) {
+			hdrsOut = rw_align_appleid_headers_dict(hdrsIn, urlCopy, "AKSessReqHdrs");
+		}
+		if ([reqIn isKindOfClass:[NSURLRequest class]]) {
+			NSString *ru = reqIn.URL.absoluteString;
+			if (ru != nil && rw_url_wants_aligned_identity(ru.UTF8String)) {
+				NSMutableURLRequest *mreq = [reqIn mutableCopy];
+				if (mreq != nil) {
+					rw_apply_gsa_identity_to_mreq(mreq, nil, "AKSessReq");
+					reqOut = [mreq copy];
+				}
+			}
+		}
+		cb(shouldRetry, hdrsOut, reqOut);
+	});
+}
+
+/* Read-only zero-PII diagnostic for AppStore AuthKit RUI responses on GSA hosts */
+static void (*orig_ak_rui_process_resp)(id, SEL, id);
+static void
+hook_ak_rui_process_resp(id self, SEL _cmd, id resp)
+{
+	void (*orig_fn)(id, SEL, id) =
+	    __atomic_load_n(&orig_ak_rui_process_resp, __ATOMIC_ACQUIRE);
+	if (orig_fn != NULL) {
+		orig_fn(self, _cmd, resp);
+	}
+	if (!g_is_appstore || ![resp isKindOfClass:[NSHTTPURLResponse class]]) {
+		return;
+	}
+	NSHTTPURLResponse *httpResp = (NSHTTPURLResponse *)resp;
+	NSString *u = httpResp.URL.absoluteString;
+	if (u == nil || !rw_url_is_gsa_host(u.UTF8String)) {
+		return;
+	}
+	NSDictionary *hdrs = httpResp.allHeaderFields;
+	NSString *mdAct = nil;
+	NSString *akAct = nil;
+	NSString *akErr = nil;
+	NSString *ct = nil;
+	if ([hdrs isKindOfClass:[NSDictionary class]]) {
+		for (id k in hdrs) {
+			if (![k isKindOfClass:[NSString class]]) {
+				continue;
+			}
+			id v = hdrs[k];
+			if (![v isKindOfClass:[NSString class]]) {
+				continue;
+			}
+			NSString *ks = (NSString *)k;
+			if ([ks caseInsensitiveCompare:@"X-Apple-I-MD-Action"] == NSOrderedSame) {
+				mdAct = (NSString *)v;
+			} else if ([ks caseInsensitiveCompare:@"X-Apple-Action"] == NSOrderedSame ||
+			           [ks caseInsensitiveCompare:@"X-Apple-I-RUI-Action"] == NSOrderedSame) {
+				akAct = (NSString *)v;
+			} else if ([ks caseInsensitiveCompare:@"X-Apple-I-Error-Code"] == NSOrderedSame ||
+			           [ks caseInsensitiveCompare:@"X-Apple-Error-Code"] == NSOrderedSame) {
+				akErr = (NSString *)v;
+			} else if ([ks caseInsensitiveCompare:@"Content-Type"] == NSOrderedSame) {
+				ct = (NSString *)v;
+			}
+		}
+	}
+	char spath[104];
+	rw_gsa_format_safe_path(u.UTF8String, spath, sizeof(spath));
+	char line[320];
+	int n = snprintf(line, sizeof(line),
+	    "[AppStore] ak_rui_resp path=%s http=%ld md_act=%.24s ak_act=%.32s ak_err=%.24s ct=%.40s\n",
+	    spath[0] != '\0' ? spath : "none",
+	    (long)httpResp.statusCode,
+	    mdAct.length > 0 ? mdAct.UTF8String : "none",
+	    akAct.length > 0 ? akAct.UTF8String : "none",
+	    akErr.length > 0 ? akErr.UTF8String : "none",
+	    ct.length > 0 ? ct.UTF8String : "none");
+	if (n > 0) {
+		size_t wlen = (size_t)n >= sizeof(line) ? (sizeof(line) - 1u) : (size_t)n;
+		rw_store_auth_diag_append(line, wlen);
+	}
+}
+
 static void
 install_store_hooks(void)
 {
@@ -12699,6 +12962,30 @@ install_store_hooks(void)
 	static bool done_akd_codegen = false;
 	static bool done_akd_aps = false;
 
+	static bool done_ak_sess = false;
+	static bool done_ak_rui_resp = false;
+	if (!done_ak_sess && objc_getClass("AKAppleIDSession") != Nil) {
+		done_ak_sess = true;
+		int scnt = 0;
+		scnt += rw_hook_method("AKAppleIDSession", "appleIDHeadersForRequest:",
+		    false, (IMP)hook_ak_sess_appleid_hdrs_sync, (IMP *)&orig_ak_sess_appleid_hdrs_sync) ? 1 : 0;
+		scnt += rw_hook_method("AKAppleIDSession",
+		    "URLSession:task:getAppleIDHeadersForResponse:completionHandler:",
+		    false, (IMP)hook_ak_sess_appleid_hdrs_async, (IMP *)&orig_ak_sess_appleid_hdrs_async) ? 1 : 0;
+		scnt += rw_hook_method("AKAppleIDSession",
+		    "URLSession:task:getAppleIDRequestOrHeadersForResponse:completionHandler:",
+		    false, (IMP)hook_ak_sess_appleid_req_or_hdrs_async,
+		    (IMP *)&orig_ak_sess_appleid_req_or_hdrs_async) ? 1 : 0;
+		if (scnt > 0) rw_record_boot_hooks(RW_GRP_AK_REQ, scnt);
+	}
+	if (g_is_appstore && !done_ak_rui_resp &&
+	    objc_getClass("AKAppleIDServerResourceLoadDelegate") != Nil) {
+		if (rw_hook_method("AKAppleIDServerResourceLoadDelegate", "processResponse:",
+		        false, (IMP)hook_ak_rui_process_resp, (IMP *)&orig_ak_rui_process_resp)) {
+			done_ak_rui_resp = true;
+			rw_record_boot_hooks(RW_GRP_AK_REQ, 1);
+		}
+	}
 	rw_install_appstore_ui_hooks();
 
 	if (!g_is_accountsd && !done_serial && objc_getClass("AMSDevice") != Nil) {
