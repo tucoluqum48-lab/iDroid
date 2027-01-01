@@ -6084,6 +6084,29 @@ main(int argc, char **argv)
 			continue;
 		}
 		rw_set_socket_flags(cfd);
+		if (rw_try_acquire_async_worker()) {
+			pthread_t th2;
+			pthread_attr_t attr;
+			pthread_attr_init(&attr);
+			pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+			int *cfd_arg = (int *)malloc(sizeof(int));
+			if (cfd_arg != NULL) {
+				*cfd_arg = cfd;
+				if (pthread_create(&th2, &attr, [](void *p) -> void * {
+						int fd = *(int *)p;
+						free(p);
+						handle_client(fd);
+						rw_release_async_worker();
+						return NULL;
+					}, cfd_arg) == 0) {
+					pthread_attr_destroy(&attr);
+					continue;
+				}
+				free(cfd_arg);
+			}
+			pthread_attr_destroy(&attr);
+			rw_release_async_worker();
+		}
 		handle_client(cfd);
 	}
 
