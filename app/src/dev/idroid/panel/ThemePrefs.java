@@ -58,4 +58,22 @@ final class ThemePrefs {
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
+
+    static int bg(Context c) { return c.getColor(R.color.bg); }
+    static int card(Context c) { return c.getColor(R.color.card); }
+    static int line(Context c) { return c.getColor(R.color.line); }
+    static int textPrimary(Context c) { return c.getColor(R.color.text_primary); }
+    static int textSecondary(Context c) { return c.getColor(R.color.text_secondary); }
+    static int accent(Context c) { return c.getColor(R.color.accent); }
+    static int ok(Context c) { return c.getColor(R.color.ok); }
+    static int info(Context c) { return c.getColor(R.color.info); }
+    static int inputFill(Context c) { return c.getColor(R.color.dialog_input_fill); }
+    static int onAccent(Context c) {
+        double lum = android.graphics.Color.luminance(accent(c));
+        double whiteContrast = 1.05 / (lum + 0.05);
+        double blackContrast = (lum + 0.05) / 0.05;
+        return whiteContrast >= blackContrast
+                ? android.graphics.Color.WHITE
+                : android.graphics.Color.BLACK;
+    }
 }

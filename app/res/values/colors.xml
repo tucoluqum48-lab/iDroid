@@ -14,4 +14,8 @@
     <color name="glass_top">#F0434A57</color>
     <color name="glass_bottom">#F51C1E27</color>
     <color name="glass_line">#77FFFFFF</color>
+    <color name="card">#FF1C1C1E</color>
+    <color name="line">#FF2C2C2E</color>
+    <color name="info">#FF3DDC84</color>
+    <color name="dialog_input_fill">#FF1C1C1E</color>
 </resources>
