@@ -5,6 +5,9 @@ package dev.idroid.panel;
 import android.content.Context;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.net.LocalSocketAddress;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -29,6 +32,13 @@ import java.util.function.IntSupplier;
  * kernel/bsd.cpp) and sends a record each IO cycle: 16-bit samples, 48 kHz, one channel.
  */
 final class HapticLink implements Closeable {
+
+    private void dbg(String s) {
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(
+                new java.io.File(app.getFilesDir(), "haptic-debug.log"), true)) {
+            f.write((SystemClock.uptimeMillis() + " " + s + "\n").getBytes());
+        } catch (Throwable ignored) { }
+    }
     private static final String TAG = "iDroidHaptic";
     private static final int RATE = 48000;
     private static final int STOPPED_MS = 100;  // without a record: iOS stopped the actuator
@@ -39,7 +49,26 @@ final class HapticLink implements Closeable {
     private final LocalServerSocket listener;
     private final DelayedSink sink;
     private volatile boolean closed;
-    private LocalSocket current;  // guarded by this
+    private final java.util.Set<LocalSocket> peers =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    private static HapticLink live;
+
+    /**
+     * The process-wide haptic link: iOS keeps playing haptics (a notification's vibration,
+     * ...) while the panel is in the background, so the link must outlive the Activity, as
+     * AudioLink does. stopLive() is called when the guest system ends.
+     */
+    static synchronized HapticLink obtain(Context c, IntSupplier audioLatencyMs) {
+        if (live != null && live.closed) live = null;
+        if (live == null) live = open(c, audioLatencyMs);
+        return live;
+    }
+
+    static synchronized void stopLive() {
+        if (live != null) live.close();
+        live = null;
+    }
 
     /** Null for macOS (its audio driver has no actuator) or if the socket cannot be made. */
     static HapticLink open(Context c, IntSupplier audioLatencyMs) {
@@ -58,23 +87,17 @@ final class HapticLink implements Closeable {
         File path = new File(home, "haptic.sock");  // beside the root: where ikernel looks
         path.delete();  // only here: as this link closes, the next one's may be there
         bound = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
-        LocalServerSocket server = null;
-        DelayedSink delayed = null;
         try {
             bound.bind(new LocalSocketAddress(path.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
-            server = new LocalServerSocket(bound.getFileDescriptor());
-            listener = server;
-            delayed = new DelayedSink(() -> Haptics.of(app), audioLatencyMs);
-            sink = delayed;
-            Thread t = new Thread(this::serve, "haptic-link");
-            t.setPriority(Thread.MAX_PRIORITY);
-            t.start();
-        } catch (IOException | RuntimeException e) {
-            if (delayed != null) delayed.close();
-            if (server != null) try { server.close(); } catch (IOException ignored) { }
-            try { bound.close(); } catch (IOException ignored) { }
+            listener = new LocalServerSocket(bound.getFileDescriptor());
+        } catch (IOException e) {
+            bound.close();
             throw e;
         }
+        sink = new DelayedSink(() -> Haptics.of(app), audioLatencyMs);
+        Thread t = new Thread(this::serve, "haptic-link");
+        t.setPriority(Thread.MAX_PRIORITY);
+        t.start();
     }
 
     @Override
@@ -82,7 +105,7 @@ final class HapticLink implements Closeable {
         synchronized (this) {
             closed = true;
             shutdown(bound.getFileDescriptor());  // ends accept()
-            if (current != null) shutdown(current.getFileDescriptor());
+            for (LocalSocket p : peers) shutdown(p.getFileDescriptor());
         }
         sink.close();
     }
@@ -95,22 +118,33 @@ final class HapticLink implements Closeable {
         try {
             while (!closed) {
                 LocalSocket accepted = listener.accept();
-                try (LocalSocket peer = accepted) {
-                    synchronized (this) {
-                        if (closed) break;
-                        current = peer;
-                    }
-                    // As it starts, iOS takes the charger it finds for one plugged in just now, and
-                    // vibrates for it, up to a second after the Home Screen is there: none of that.
-                    // play() drains and discards records until the Home Screen guard opens, then
-                    // starts detection fresh on that same connection.
-                    if (peer.getPeerCredentials().getUid() == android.os.Process.myUid())
-                        play(peer.getFileDescriptor());
-                } catch (ErrnoException | IOException e) {  // this connection's: the next may do
-                    Log.w(TAG, "haptic link", e);
-                } finally {
-                    synchronized (this) { current = null; }
+                if (accepted == null) continue;
+                boolean ours = false;
+                try {
+                    ours = accepted.getPeerCredentials().getUid() == android.os.Process.myUid();
+                } catch (Exception ignored) { }
+                if (!ours) {
+                    try { accepted.close(); } catch (IOException ignored) { }
+                    continue;
                 }
+                // More than one iOS process keeps the actuator open at once (SpringBoard and the
+                // app whose keyboard is up, say): one connection per thread so a live one does
+                // not block the others in the listen backlog.
+                final LocalSocket peer = accepted;
+                dbg("accept");
+                peers.add(peer);
+                Thread t = new Thread(() -> {
+                    try {
+                        play(peer.getFileDescriptor());
+                    } catch (ErrnoException e) {
+                        Log.w(TAG, "haptic link", e);
+                    } finally {
+                        peers.remove(peer);
+                        try { peer.close(); } catch (IOException ignored) { }
+                    }
+                }, "haptic-link");
+                t.setPriority(Thread.MAX_PRIORITY - 1);
+                t.start();
             }
         } catch (IOException e) {
             if (!closed) Log.w(TAG, "haptic link closed", e);
@@ -124,9 +158,61 @@ final class HapticLink implements Closeable {
      *  guard opens are read and discarded as they come (never queued for playback), and
      *  detection starts fresh from the first record after the guard; a 30 s deadline stops
      *  a boot that never reaches the guard from pinning this thread on the connection. */
+    private static final long KEY_DEDUPE_MS = 70;
+    private static final long UI_DEDUPE_MS = 35;
+    private static long lastKeyMs;
+    private static long lastUiMs;
+
+    private static boolean tag8(byte[] b, String tag) {
+        for (int i = 0; i < 8; i++) if (b[i] != (byte) tag.charAt(i)) return false;
+        return true;
+    }
+
+    private static AudioTrack clickTrack;
+    private static boolean clickFailed;
+
+    /** Keyboard click fallback: iOS's own keyboard sound is not output on this guest, so one
+     *  is synthesized here and played when libidroid_haptic reports a key press (FFKBD001). */
+    private static synchronized void click() {
+        try {
+            if (clickTrack == null) {
+                if (clickFailed) return;
+                int sr = 48000;
+                int n = 864;  // 18 ms
+                short[] pcm = new short[n];
+                java.util.Random rnd = new java.util.Random(7);
+                for (int i = 0; i < n; i++) {
+                    double t = i / (double) sr;
+                    double env = Math.exp(-t / 0.0035);
+                    double s = 0.55 * Math.sin(2 * Math.PI * 2600 * t) + 0.45 * (rnd.nextDouble() * 2 - 1);
+                    pcm[i] = (short) (s * env * 14000);
+                }
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
+                AudioTrack t = new AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(new AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sr)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                        .setBufferSizeInBytes(pcm.length * 2)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build();
+                t.write(pcm, 0, pcm.length);
+                clickTrack = t;
+            }
+            clickTrack.stop();
+            clickTrack.reloadStaticData();
+            clickTrack.play();
+        } catch (Throwable e) {
+            clickFailed = true;
+        }
+    }
+
     private void play(FileDescriptor fd) throws ErrnoException {
         HapticDetector detector = null;
-        long deadline = SystemClock.uptimeMillis() + 30_000;
+        long deadline = System.currentTimeMillis() + 30_000;
         byte[] record = new byte[1 << 14];  // an IO cycle is 256 samples, 4096 at most
         StructPollfd poll = new StructPollfd();
         poll.fd = fd;
@@ -136,7 +222,7 @@ final class HapticLink implements Closeable {
                 if (detector == null) {
                     if (HomeReady.isSince(app, STARTED_MS))
                         detector = new HapticDetector(RATE, sink);
-                    else if (SystemClock.uptimeMillis() > deadline) return;
+                    else if (System.currentTimeMillis() > deadline) return;
                 }
                 int timeout = detector != null ? (detector.active() ? STOPPED_MS : -1) : 200;
                 if (detector != null && detector.awaitingAttack()) timeout = 16; // three 256-frame cycles
@@ -146,6 +232,30 @@ final class HapticLink implements Closeable {
                 }
                 int n = Os.read(fd, record, 0, record.length);
                 if (n <= 0) return;
+                if (n >= 8) dbg("read " + n + " " + new String(record, 0, 8));
+                // FruitFrame's libidroid_haptic tags its records with an 8-byte magic before
+                // the 16-bit mono PCM ("FFHAPTIC" for system feedback, "FFKBD001" for a key).
+                if (n >= 8 && tag8(record, "FFNTF001")) { sink.buzz(true); continue; }
+                if (n >= 8 && tag8(record, "FFCALL01")) { sink.buzz(false); continue; }
+                boolean keyPressed = n >= 8 && tag8(record, "FFKBD001");
+                boolean uiHaptic = n >= 8 && tag8(record, "FFHAPTIC");
+                // FruitFrame 1.2.0 drops repeats: a key's feedback within 70 ms and a UI
+                // haptic within 35 ms of the last one do not buzz again.
+                long nowMs = SystemClock.uptimeMillis();
+                if (keyPressed) {
+                    if (nowMs - lastKeyMs < KEY_DEDUPE_MS) continue;
+                    lastKeyMs = nowMs;
+                    // FruitFrame 1.2.0 DirectVibrator: a key's tap, then the synthesised click.
+                    sink.tap(0.18f, 300f);
+                    click();
+                    continue;
+                }
+                if (uiHaptic) {
+                    if (nowMs - lastUiMs < UI_DEDUPE_MS) continue;
+                    lastUiMs = nowMs;
+                    sink.tap(0.45f, 190f);
+                    continue;
+                }
                 // A record read while the guard was still closed may already postdate
                 // readiness (the poll above spanned it): start detection on it instead
                 // of discarding the first post-guard record.
@@ -209,6 +319,34 @@ final class HapticLink implements Closeable {
                     if (!closed && target != null) action.run();
                 }
             }, lastDeadline);
+        }
+
+        private long lastBuzzAt;
+
+        /** iOS's notification and ring vibrations the phone dylib tags (FFNTF001 / FFCALL01):
+         *  a two-pulse buzz for a notification and four pulses for a ringing call, with the
+         *  bounds FruitFrame uses to keep a storm of records from buzzing again and again. */
+        synchronized void buzz(boolean notification) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastBuzzAt < (notification ? 650 : 900)) return;
+            lastBuzzAt = now;
+            if (notification) {
+                pulse(0.82f, 190f, 0);
+                pulse(0.58f, 170f, 150);
+            } else {
+                pulse(0.88f, 190f, 0);
+                pulse(0.56f, 170f, 220);
+                pulse(0.88f, 190f, 480);
+                pulse(0.56f, 170f, 700);
+            }
+        }
+
+        private void pulse(float strength, float hz, long delayMs) {
+            handler.postDelayed(() -> {
+                synchronized (this) {
+                    if (!closed && target != null) target.tap(strength, hz);
+                }
+            }, delayMs);
         }
 
         @Override
