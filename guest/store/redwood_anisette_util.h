@@ -31,6 +31,8 @@
 #define RW_AUTH_NATIVE_ITUNES_UA_STR  "iTunes/12.13 (Macintosh; OS X 14.5)"
 #define RW_AUTH_NATIVE_MAC_UA_STR     "MacAppStore/3.0 TestFlight/4.4.0 (Macintosh; OS X 13.1; 22C65) AppleWebKit/8614.3.7.1.5 AMS/1 (dt:1)"
 #define RW_AUTH_NATIVE_MAC_APP_STR     "com.apple.TestFlight"
+#define RW_AUTH_NATIVE_CONFIGURATOR_UA_STR   "Configurator/2.18 (Macintosh; OS X 15.3.2; 24D81) AppleWebKit/0620.2.4.11.6"
+#define RW_AUTH_NATIVE_CONFIGURATOR_APP_STR  "me.majd.ipatool"
 
 typedef enum {
 	RW_AUTH_NATIVE_OFF       = 0,
