@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 GIT-LINCC & contributors
-// Upstream: https://github.com/GIT-LINCC/nx789j-hakios-ios26
-// Notice: Keep this header and license intact; if porting or re-implementing
-// this module's design, please credit the upstream repository in your README.
-
 /*
  * redwood_anisette_util.h -- Pure-C11 helpers for opt-in Anisette-v3 HTTP relay
  * configuration (URL validation and routingInfo parsing).
- *
- * Shared by userland/inject_store26.m, userland/redwood_bio_ctl.c, and host ASan+UBSan tests.
  */
 #ifndef REDWOOD_ANISETTE_UTIL_H
 #define REDWOOD_ANISETTE_UTIL_H
@@ -24,21 +17,22 @@
 #include <unistd.h>
 #endif
 
-#define RW_ANISETTE_URL_PATH          "/private/var/hakios_sapd/anisette_url.txt"
-#define RW_ANISETTE_DEFAULT_RINFO     17106176ULL
-#define RW_AUTH_NATIVE_MODE_PATH      "/private/var/hakios_sapd/auth_native_mode.txt"
-#define RW_AUTH_NATIVE_MODE_MAX_BYTES 64
-#define RW_AUTH_NATIVE_ITUNES_UA_STR  "iTunes/12.13 (Macintosh; OS X 14.5)"
-#define RW_AUTH_NATIVE_MAC_UA_STR     "MacAppStore/3.0 TestFlight/4.4.0 (Macintosh; OS X 13.1; 22C65) AppleWebKit/8614.3.7.1.5 AMS/1 (dt:1)"
-#define RW_AUTH_NATIVE_MAC_APP_STR     "com.apple.TestFlight"
+#define RW_ANISETTE_URL_PATH                 "/private/var/hakios_sapd/anisette_url.txt"
+#define RW_ANISETTE_DEFAULT_RINFO            17106176ULL
+#define RW_AUTH_NATIVE_MODE_PATH             "/private/var/hakios_sapd/auth_native_mode.txt"
+#define RW_AUTH_NATIVE_MODE_MAX_BYTES        64
+#define RW_AUTH_NATIVE_ITUNES_UA_STR         "iTunes/12.13 (Macintosh; OS X 14.5)"
+#define RW_AUTH_NATIVE_MAC_PET_UA_STR        "MacAppStore/3.0 TestFlight/4.4.0 (Macintosh; OS X 13.1; 22C65) AppleWebKit/8614.3.7.1.5 AMS/1 (dt:1)"
+#define RW_AUTH_NATIVE_MAC_PET_APP_STR       "com.apple.TestFlight"
 #define RW_AUTH_NATIVE_CONFIGURATOR_UA_STR   "Configurator/2.18 (Macintosh; OS X 15.3.2; 24D81) AppleWebKit/0620.2.4.11.6"
 #define RW_AUTH_NATIVE_CONFIGURATOR_APP_STR  "me.majd.ipatool"
 
 typedef enum {
-	RW_AUTH_NATIVE_OFF       = 0,
-	RW_AUTH_NATIVE_FAST      = 1,
-	RW_AUTH_NATIVE_ITUNES_UA = 2,
-	RW_AUTH_NATIVE_MAC_FAST  = 3,
+	RW_AUTH_NATIVE_OFF          = 0,
+	RW_AUTH_NATIVE_FAST         = 1,
+	RW_AUTH_NATIVE_ITUNES_UA    = 2,
+	RW_AUTH_NATIVE_MAC_PET      = 3,
+	RW_AUTH_NATIVE_CONFIGURATOR = 4,
 } rw_auth_native_mode_t;
 
 static inline bool
@@ -315,9 +309,11 @@ rw_auth_native_parse_mode(const char *raw, size_t len)
 		tok[n++] = raw[i++];
 	}
 	tok[n] = '\0';
-	if (rw_ascii_streq_ci(tok, "mac-fast")) return RW_AUTH_NATIVE_MAC_FAST;
 	if (rw_ascii_streq_ci(tok, "fast")) return RW_AUTH_NATIVE_FAST;
 	if (rw_ascii_streq_ci(tok, "itunes-ua")) return RW_AUTH_NATIVE_ITUNES_UA;
+	if (rw_ascii_streq_ci(tok, "mac-pet")) return RW_AUTH_NATIVE_MAC_PET;
+	if (rw_ascii_streq_ci(tok, "mac-fast")) return RW_AUTH_NATIVE_MAC_PET;
+	if (rw_ascii_streq_ci(tok, "configurator")) return RW_AUTH_NATIVE_CONFIGURATOR;
 	return RW_AUTH_NATIVE_OFF;
 }
 
@@ -333,7 +329,8 @@ rw_auth_native_should_rewrite(
 	if (!is_accountsd || !anisette_enabled) return RW_AUTH_NATIVE_OFF;
 	if (mode != RW_AUTH_NATIVE_FAST &&
 	    mode != RW_AUTH_NATIVE_ITUNES_UA &&
-	    mode != RW_AUTH_NATIVE_MAC_FAST) {
+	    mode != RW_AUTH_NATIVE_MAC_PET &&
+	    mode != RW_AUTH_NATIVE_CONFIGURATOR) {
 		return RW_AUTH_NATIVE_OFF;
 	}
 	if (!rw_ascii_streq_ci(http_method, "POST")) return RW_AUTH_NATIVE_OFF;
@@ -342,17 +339,13 @@ rw_auth_native_should_rewrite(
 	return mode;
 }
 
-/*
- * Bounded 1-shot fallback when /auth/v1/native/fast hits Apple's daiquiri sketchy
- * rate-limit or transient load-shedding (HTTP 429 / 503): retry POST /auth/v1/native once on l7services.
- */
 static inline bool
 rw_auth_native_should_fallback_on_429(
     rw_auth_native_mode_t eff_mode,
     long http_status,
     bool already_retried)
 {
-	return (eff_mode == RW_AUTH_NATIVE_FAST || eff_mode == RW_AUTH_NATIVE_MAC_FAST) &&
+	return (eff_mode == RW_AUTH_NATIVE_FAST || eff_mode == RW_AUTH_NATIVE_MAC_PET) &&
 	    (http_status == 429L) && !already_retried;
 }
 
@@ -364,21 +357,105 @@ rw_auth_native_should_fallback_on_status(
     long retry_after_sec)
 {
 	if (already_retried || retry_after_sec > 0L) return false;
-	if (eff_mode == RW_AUTH_NATIVE_MAC_FAST) {
+	if (eff_mode == RW_AUTH_NATIVE_MAC_PET) {
 		return (http_status == 429L || http_status == 503L);
 	}
 	return (eff_mode == RW_AUTH_NATIVE_FAST) && (http_status == 429L);
 }
 
+#ifndef _WIN32
+static inline bool
+rw_auth_native_validate_stat(mode_t mode, uid_t uid, off_t size, uid_t expected_uid)
+{
+	if (!S_ISREG(mode)) return false;
+	if (uid != expected_uid && uid != geteuid()) return false;
+	if ((mode & (mode_t)0022) != 0) return false;
+	if (size <= 0 || size > (off_t)RW_AUTH_NATIVE_MODE_MAX_BYTES) return false;
+	return true;
+}
+
 /*
- * Anti-storm circuit breaker for accountsd POST /auth/v1/native*:
- * - Allows up to 3 silent requests per 30s sliding window; 4th+ trips a 30s local cooldown.
- * - Interactive user credential entries bypass the local silent burst cooldown (while keeping
- *   an independent bounded 3/30s -> 15s anti-loop cap), so background silent PET bursts never
- *   block a real password entry.
- * - Genuine server-imposed Retry-After / 429 cooldowns (clamped 15..180s) ALWAYS block both
- *   silent and interactive requests to prevent hammering Apple's rate limiter.
+ * Read auth_native_mode.txt with C1 security invariants:
+ * - Missing file (ENOENT) -> default RW_AUTH_NATIVE_MAC_PET (caller still gates on anisette_url active).
+ * - Symlink (ELOOP), uid != expected_uid && uid != geteuid(), group/world-writable, FIFO, directory,
+ *   oversized (>64 B), empty, or I/O error -> fail-closed RW_AUTH_NATIVE_OFF.
+ * Optional err_out / uid_out / mode_out capture rejection metadata without PII.
  */
+static inline rw_auth_native_mode_t
+rw_auth_native_read_mode_ex(const char *path, uid_t expected_uid,
+    int *err_out, uid_t *uid_out, mode_t *mode_out)
+{
+	char buf[RW_AUTH_NATIVE_MODE_MAX_BYTES + 1];
+	struct stat st;
+	int fd;
+	size_t total = 0u;
+
+	if (err_out != NULL) *err_out = 0;
+	if (uid_out != NULL) *uid_out = (uid_t)0;
+	if (mode_out != NULL) *mode_out = (mode_t)0;
+	if (path == NULL || path[0] == '\0') {
+		if (err_out != NULL) *err_out = EINVAL;
+		return RW_AUTH_NATIVE_OFF;
+	}
+	do {
+		fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+	} while (fd < 0 && errno == EINTR);
+	if (fd < 0) {
+		int e = errno;
+		if (err_out != NULL) *err_out = e;
+		return (e == ENOENT) ? RW_AUTH_NATIVE_MAC_PET : RW_AUTH_NATIVE_OFF;
+	}
+	if (fstat(fd, &st) != 0) {
+		int e = errno;
+		if (err_out != NULL) *err_out = e;
+		close(fd);
+		return RW_AUTH_NATIVE_OFF;
+	}
+	if (uid_out != NULL) *uid_out = st.st_uid;
+	if (mode_out != NULL) *mode_out = st.st_mode;
+	if (!rw_auth_native_validate_stat(st.st_mode, st.st_uid, st.st_size, expected_uid)) {
+		if (err_out != NULL) {
+			if (!S_ISREG(st.st_mode)) {
+				*err_out = EINVAL;
+			} else if (st.st_size <= 0 || st.st_size > (off_t)RW_AUTH_NATIVE_MODE_MAX_BYTES) {
+				*err_out = EFBIG;
+			} else {
+				*err_out = EACCES;
+			}
+		}
+		close(fd);
+		return RW_AUTH_NATIVE_OFF;
+	}
+	while (total < (size_t)RW_AUTH_NATIVE_MODE_MAX_BYTES) {
+		ssize_t r = read(fd, buf + total, (size_t)RW_AUTH_NATIVE_MODE_MAX_BYTES - total);
+		if (r < 0) {
+			if (errno == EINTR) continue;
+			int e = errno;
+			if (err_out != NULL) *err_out = e;
+			close(fd);
+			return RW_AUTH_NATIVE_OFF;
+		}
+		if (r == 0) break;
+		total += (size_t)r;
+	}
+	close(fd);
+	if (total == 0u) {
+		if (err_out != NULL) *err_out = EINVAL;
+		return RW_AUTH_NATIVE_OFF;
+	}
+	buf[total] = '\0';
+	return rw_auth_native_parse_mode(buf, total);
+}
+
+static inline rw_auth_native_mode_t
+rw_auth_native_read_mode_uid(const char *path, uid_t expected_uid)
+{
+	return rw_auth_native_read_mode_ex(path, expected_uid, NULL, NULL, NULL);
+}
+#endif /* !_WIN32 */
+
+
+/* auth native guard: split silent vs interactive windows + server cooldown (nx789j f8cc6634) */
 typedef struct {
 	int64_t cooldown_until_ms;
 	int64_t window_start_ms;
@@ -477,77 +554,5 @@ rw_auth_native_guard_record(rw_auth_native_guard_t *g, int64_t now_ms,
 		}
 	}
 }
-
-static inline void
-rw_auth_native_cluster_tag(const char *daiquiri_hdr, char *out, size_t cap)
-{
-	if (out == NULL || cap == 0u) return;
-	const char *tag = "none";
-	if (daiquiri_hdr != NULL && daiquiri_hdr[0] != '\0') {
-		if (strstr(daiquiri_hdr, "sketchy") != NULL) tag = "sketchy";
-		else if (strstr(daiquiri_hdr, "l7services") != NULL) tag = "l7services";
-		else tag = "other";
-	}
-	size_t n = strlen(tag);
-	if (n >= cap) n = cap - 1u;
-	memcpy(out, tag, n);
-	out[n] = '\0';
-}
-
-#ifndef _WIN32
-static inline bool
-rw_auth_native_validate_stat(mode_t mode, uid_t uid, off_t size, uid_t expected_uid)
-{
-	if (!S_ISREG(mode)) return false;
-	if (uid != expected_uid) return false;
-	if ((mode & (mode_t)0022) != 0) return false;
-	if (size <= 0 || size > (off_t)RW_AUTH_NATIVE_MODE_MAX_BYTES) return false;
-	return true;
-}
-
-/*
- * Read auth_native_mode.txt with C1 security invariants:
- * - Missing file (ENOENT) -> default RW_AUTH_NATIVE_FAST (native iOS UA without dt:1 so Apple
- *   returns iOS storefront ,29 and refreshes mz_at0-<pod> cookies for native iOS MZBuy;
- *   caller still gates on anisette_url active).
- * - Symlink (ELOOP), non-root, group/world-writable, FIFO, directory, oversized (>64 B), or I/O error
- *   -> fail-closed RW_AUTH_NATIVE_OFF.
- */
-static inline rw_auth_native_mode_t
-rw_auth_native_read_mode_uid(const char *path, uid_t expected_uid)
-{
-	char buf[RW_AUTH_NATIVE_MODE_MAX_BYTES + 1];
-	struct stat st;
-	int fd;
-	size_t total = 0u;
-
-	if (path == NULL || path[0] == '\0') return RW_AUTH_NATIVE_OFF;
-	do {
-		fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-	} while (fd < 0 && errno == EINTR);
-	if (fd < 0) {
-		return (errno == ENOENT) ? RW_AUTH_NATIVE_FAST : RW_AUTH_NATIVE_OFF;
-	}
-	if (fstat(fd, &st) != 0 ||
-	    !rw_auth_native_validate_stat(st.st_mode, st.st_uid, st.st_size, expected_uid)) {
-		close(fd);
-		return RW_AUTH_NATIVE_OFF;
-	}
-	while (total < (size_t)RW_AUTH_NATIVE_MODE_MAX_BYTES) {
-		ssize_t r = read(fd, buf + total, (size_t)RW_AUTH_NATIVE_MODE_MAX_BYTES - total);
-		if (r < 0) {
-			if (errno == EINTR) continue;
-			close(fd);
-			return RW_AUTH_NATIVE_OFF;
-		}
-		if (r == 0) break;
-		total += (size_t)r;
-	}
-	close(fd);
-	if (total == 0u) return RW_AUTH_NATIVE_OFF;
-	buf[total] = '\0';
-	return rw_auth_native_parse_mode(buf, total);
-}
-#endif /* !_WIN32 */
 
 #endif /* REDWOOD_ANISETTE_UTIL_H */

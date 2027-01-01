@@ -7996,11 +7996,11 @@ rw_rewrite_auth_body_plist(
 	if (storeGuid != nil && storeGuid.length > 0u) {
 		bd[@"guid"] = storeGuid;
 	}
-	if (bodyMode == RW_AUTH_NATIVE_MAC_FAST) {
+	if (bodyMode == RW_AUTH_NATIVE_MAC_PET) {
 		bd[@"createSession"] = @YES;
 		bd[@"rmp"] = @"0";
 		bd[@"deviceOffersCheck"] = @"true";
-	} else if (bodyMode == RW_AUTH_NATIVE_FAST) {
+	} else if (bodyMode == RW_AUTH_NATIVE_CONFIGURATOR) {
 		bd[@"credentialSource"] = @0;
 		bd[@"attempt"] = @"1";
 		bd[@"why"] = @"signIn";
@@ -8102,11 +8102,11 @@ rw_rewrite_accountsd_auth_request(id req)
 	int modeErr = 0;
 	uid_t modeUid = (uid_t)0;
 	mode_t modePerm = (mode_t)0;
-	rw_auth_native_mode_t rawMode = rw_auth_native_read_mode_uid(
-	    RW_AUTH_NATIVE_MODE_PATH, (uid_t)0);
+	rw_auth_native_mode_t rawMode = rw_auth_native_read_mode_ex(
+	    RW_AUTH_NATIVE_MODE_PATH, (uid_t)0, &modeErr, &modeUid, &modePerm);
 	rw_auth_native_mode_t effMode = rw_auth_native_should_rewrite(
 	    g_is_accountsd, true, rawMode, method.UTF8String, host.UTF8String, path.UTF8String);
-	if (effMode == RW_AUTH_NATIVE_MAC_FAST || effMode == RW_AUTH_NATIVE_MAC_FAST) {
+	if (effMode == RW_AUTH_NATIVE_CONFIGURATOR || effMode == RW_AUTH_NATIVE_MAC_PET) {
 		bool hasPassword = false;
 		bool isSilent = false;
 		long credSource = -1L;
@@ -8179,56 +8179,18 @@ rw_rewrite_accountsd_auth_request(id req)
 			return req;
 		}
 		mreq.URL = newURL;
-
-		NSDictionary *imdHdrs = rw_fetch_anisette_headers();
-		if (imdHdrs != nil) {
-			for (id k in imdHdrs) {
-				if (![k isKindOfClass:[NSString class]] || ((NSString *)k).UTF8String == NULL) {
-					continue;
-				}
-				if (!rw_auth_native_is_imd_header(((NSString *)k).UTF8String)) {
-					continue;
-				}
-				id v = imdHdrs[k];
-				if ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0u) {
-					[mreq setValue:(NSString *)v forHTTPHeaderField:(NSString *)k];
-				}
-			}
-		}
-		NSString *storeGuid = nil;
-		NSDictionary *amdHdrs = rw_fetch_store_amd_ex(&storeGuid);
-		if (amdHdrs != nil) {
-			id amd = amdHdrs[@"X-Apple-AMD"];
-			id amdm = amdHdrs[@"X-Apple-AMD-M"];
-			if ([amd isKindOfClass:[NSString class]] && [(NSString *)amd length] > 0u) {
-				[mreq setValue:(NSString *)amd forHTTPHeaderField:@"X-Apple-AMD"];
-			}
-			if ([amdm isKindOfClass:[NSString class]] && [(NSString *)amdm length] > 0u) {
-				[mreq setValue:(NSString *)amdm forHTTPHeaderField:@"X-Apple-AMD-M"];
-			}
-		}
-		int guidLen = 0, serialStripped = 0, sigResigned = 0;
-		NSString *bodyDsid = nil;
-		if (rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_FAST,
-		        &guidLen, &serialStripped, &sigResigned, &bodyDsid)) {
-			NSString *dsidVal = [mreq valueForHTTPHeaderField:@"X-DSID"] ?: bodyDsid;
-			if (dsidVal != nil && dsidVal.length > 0u) {
-				[mreq setValue:nil forHTTPHeaderField:@"X-Dsid"];
-				[mreq setValue:dsidVal forHTTPHeaderField:@"X-DSID"];
-			}
-		}
 		if (doLog) {
-			rw_log("redwood_store[accountsd]: auth_native mode=fast path=/auth/v1/native -> /auth/v1/native/fast (anisette+amd+body-sign)\n");
+			rw_log("redwood_store[accountsd]: auth_native mode=fast path=/auth/v1/native -> /auth/v1/native/fast\n");
 		}
 		return mreq;
 	}
-	if (effMode == RW_AUTH_NATIVE_MAC_FAST) {
+	if (effMode == RW_AUTH_NATIVE_MAC_PET) {
 		NSMutableURLRequest *mreq = [urlReq mutableCopy];
 		if (mreq == nil) {
 			return req;
 		}
-		[mreq setValue:@RW_AUTH_NATIVE_MAC_UA_STR forHTTPHeaderField:@"User-Agent"];
-		[mreq setValue:@RW_AUTH_NATIVE_MAC_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
+		[mreq setValue:@RW_AUTH_NATIVE_MAC_PET_UA_STR forHTTPHeaderField:@"User-Agent"];
+		[mreq setValue:@RW_AUTH_NATIVE_MAC_PET_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
 		[mreq setValue:@"0" forHTTPHeaderField:@"X-Apple-Tz"];
 		[mreq setValue:@"*/*" forHTTPHeaderField:@"Accept"];
 
@@ -8261,7 +8223,7 @@ rw_rewrite_accountsd_auth_request(id req)
 		}
 		int guidLen = 0, serialStripped = 0, sigResigned = 0;
 		NSString *bodyDsid = nil;
-		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_FAST,
+		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_PET,
 		        &guidLen, &serialStripped, &sigResigned, &bodyDsid)) {
 			if (doLog) {
 				rw_log("redwood_store[accountsd]: auth_native mode=mac-pet abort (sapd sign/plist failed, passthrough)\n");
@@ -8281,7 +8243,7 @@ rw_rewrite_accountsd_auth_request(id req)
 		}
 		return mreq;
 	}
-	if (effMode == RW_AUTH_NATIVE_MAC_FAST) {
+	if (effMode == RW_AUTH_NATIVE_CONFIGURATOR) {
 		NSURL *cfgURL = [NSURL URLWithString:@"https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate/"];
 		NSMutableURLRequest *mreq = [urlReq mutableCopy];
 		if (mreq == nil || cfgURL == nil) {
@@ -8293,7 +8255,7 @@ rw_rewrite_accountsd_auth_request(id req)
 		NSString *storeGuid = nil;
 		(void)rw_fetch_store_amd_ex(&storeGuid);
 		int guidLen = 0, serialStripped = 0, sigResigned = 0;
-		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_MAC_FAST,
+		if (!rw_rewrite_auth_body_plist(mreq, storeGuid, RW_AUTH_NATIVE_CONFIGURATOR,
 		        &guidLen, &serialStripped, &sigResigned, NULL)) {
 			if (doLog) {
 				rw_log("redwood_store[accountsd]: auth_native mode=configurator abort (sapd sign/plist failed, passthrough)\n");
