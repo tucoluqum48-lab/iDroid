@@ -1054,6 +1054,7 @@ func ensureOwnJobs(root string) error {
 // four legacy daemons (installd, dns, location, cellular) and takes over
 // com.apple.dnssd.service from mDNSResponder. Says whether anything changed.
 func ownJobs(root string, lds map[string]any) bool {
+	changed := false
 	// iDroid Ultra fork: install the anisetted job whenever its binary is present.
 	if _, anisetteErr := os.Stat(filepath.Join(root, "usr/libexec/redwood_anisetted")); anisetteErr == nil {
 		job := anisettedJob()
@@ -1077,7 +1078,6 @@ func ownJobs(root string, lds map[string]any) bool {
 		changed = true
 	}
 
-	changed := false
 	mdns, _ := lds[mdnsJobKey].(map[string]any)
 	services, _ := mdns["MachServices"].(map[string]any)
 	const service = "com.apple.dnssd.service"
