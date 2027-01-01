@@ -84,21 +84,26 @@ class Haptics implements HapticDetector.Sink {
     public void tap(float strength, float hz) {
         boolean sharp = hz >= SHARP_HZ;
         if (primitives) {
-            play(VibrationEffect.startComposition().addPrimitive(sharp && strength < 0.5f
-                    ? VibrationEffect.Composition.PRIMITIVE_TICK : VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    felt(strength)).compose());
+            int prim = sharp && strength < 0.5f
+                    ? VibrationEffect.Composition.PRIMITIVE_TICK : VibrationEffect.Composition.PRIMITIVE_CLICK;
+            Log.i(TAG, "tap s=" + strength + " hz=" + hz + " -> primitive " + prim + " felt=" + felt(strength));
+            play(VibrationEffect.startComposition().addPrimitive(prim, felt(strength)).compose());
             return;
         }
         if (Build.VERSION.SDK_INT >= 29) {
             int tap = strength < 0.45f ? 0 : strength < 0.85f ? 1 : 2;
             if (!amplitude || (tapSupport != null && tapSupport[tap] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES)) {
+                Log.i(TAG, "tap s=" + strength + " hz=" + hz + " -> predefined " + tap
+                        + " (amplitude=" + amplitude + " tapSupport=" + (tapSupport == null ? "null" : tapSupport[tap]) + ")");
                 play(VibrationEffect.createPredefined(TAP_EFFECTS[tap]));
                 return;
             }
         }
         if (amplitude) {
+            Log.i(TAG, "tap s=" + strength + " hz=" + hz + " -> oneShot " + (sharp ? 8 : 12) + "ms " + amplitude(strength));
             play(VibrationEffect.createOneShot(sharp ? 8 : 12, amplitude(strength)));
         } else {
+            Log.i(TAG, "tap s=" + strength + " hz=" + hz + " -> oneShot default");
             play(VibrationEffect.createOneShot(Math.round(8 + 14 * strength), VibrationEffect.DEFAULT_AMPLITUDE));
         }
     }
