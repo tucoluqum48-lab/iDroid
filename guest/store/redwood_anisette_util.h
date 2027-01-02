@@ -403,7 +403,7 @@ rw_auth_native_read_mode_ex(const char *path, uid_t expected_uid,
 	if (fd < 0) {
 		int e = errno;
 		if (err_out != NULL) *err_out = e;
-		return (e == ENOENT) ? RW_AUTH_NATIVE_MAC_PET : RW_AUTH_NATIVE_OFF;
+		return (e == ENOENT) ? RW_AUTH_NATIVE_FAST : RW_AUTH_NATIVE_OFF;
 	}
 	if (fstat(fd, &st) != 0) {
 		int e = errno;
