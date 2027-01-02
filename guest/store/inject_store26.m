@@ -12628,21 +12628,6 @@ hook_fa_fetch_start(id self, SEL _cmd, id handler)
 static id hook_ak_generate_login_code(id, SEL, id, id);
 static id (*orig_ak_generate_login_code)(id, SEL, id, id);
 static id (*orig_ak_generate_login_code_cls)(id, SEL, NSError **);
-static id
-hook_ak_generate_login_code_cls(id self, SEL _cmd, NSError **errorOut)
-{
-	if (g_is_akd && rw_self_2fa_enabled()) {
-		uint32_t code = 0u;
-		if (rw_fetch_login_code(&code)) {
-			if (errorOut != NULL) *errorOut = nil;
-			rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode: -> local /login_code OK\n");
-			return [NSNumber numberWithUnsignedInt:code];
-		}
-		rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode: local /login_code unavailable, delegating\n");
-	}
-	id (*orig_fn)(id, SEL, NSError **) = __atomic_load_n(&orig_ak_generate_login_code_cls, __ATOMIC_ACQUIRE);
-	return orig_fn != NULL ? orig_fn(self, _cmd, errorOut) : nil;
-}
 
 static BOOL hook_acd_can_remove(id, SEL, id, id, NSError *__autoreleasing *);
 static BOOL (*orig_acd_can_remove)(id, SEL, id, id, NSError *__autoreleasing *);
@@ -16388,6 +16373,22 @@ rw_fetch_login_code(uint32_t *out_code)
 
 static uint32_t g_ak_codegen_log_cnt = 0;
 static id (*orig_ak_generate_login_code)(id, SEL, id, id);
+static id
+hook_ak_generate_login_code_cls(id self, SEL _cmd, NSError **errorOut)
+{
+	if (g_is_akd && rw_self_2fa_enabled()) {
+		uint32_t code = 0u;
+		if (rw_fetch_login_code(&code)) {
+			if (errorOut != NULL) *errorOut = nil;
+			rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode: -> local /login_code OK\n");
+			return [NSNumber numberWithUnsignedInt:code];
+		}
+		rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode: local /login_code unavailable, delegating\n");
+	}
+	id (*orig_fn)(id, SEL, NSError **) = __atomic_load_n(&orig_ak_generate_login_code_cls, __ATOMIC_ACQUIRE);
+	return orig_fn != NULL ? orig_fn(self, _cmd, errorOut) : nil;
+}
+
 static id
 hook_ak_generate_login_code(id self, SEL _cmd, id account, id incomingMessage)
 {
