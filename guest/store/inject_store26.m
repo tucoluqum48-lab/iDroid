@@ -21308,6 +21308,25 @@ rw_dd_maybe_rewrite_native_buy_dialog(id data, id task, NSURL *fallbackURL, bool
 				[h removeObjectForKey:k];
 			}
 		}
+		{
+			NSDictionary *imdH = rw_fetch_anisette_headers();
+			if ([imdH isKindOfClass:[NSDictionary class]]) {
+				for (id k in imdH) {
+					if ([k isKindOfClass:[NSString class]] && [imdH[k] isKindOfClass:[NSString class]]) {
+						rw_dd_set_header_ci(h, (NSString *)k, (NSString *)imdH[k]);
+					}
+				}
+			}
+			NSString *amdGuidOut = nil;
+			NSDictionary *amdH = rw_fetch_store_amd_ex(&amdGuidOut);
+			if ([amdH isKindOfClass:[NSDictionary class]]) {
+				for (id k in amdH) {
+					if ([k isKindOfClass:[NSString class]] && [amdH[k] isKindOfClass:[NSString class]]) {
+						rw_dd_set_header_ci(h, (NSString *)k, (NSString *)amdH[k]);
+					}
+				}
+			}
+		}
 		return h;
 	};
 
