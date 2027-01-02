@@ -5127,6 +5127,15 @@ hook_mescal_session_signBag(id self, SEL _cmd, id data, id bag)
 }
 
 
+static id (*orig_mescal_sigPromise)(id, SEL, id, NSInteger, id);
+static id
+hook_mescal_sigPromise(id self, SEL _cmd, id data, NSInteger type, id bag)
+{
+	return rw_sapd_make_async_promise(data, ^id {
+		return orig_mescal_sigPromise != NULL ? orig_mescal_sigPromise(self, _cmd, data, type, bag) : nil;
+	}, "mescal signaturePromiseFromData");
+}
+
 static id (*orig_fp_signData)(id, SEL, id, NSError *__autoreleasing *);
 static id
 hook_fp_signData(id self, SEL _cmd, id data, NSError *__autoreleasing *error)
