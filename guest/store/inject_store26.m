@@ -12627,6 +12627,23 @@ hook_fa_fetch_start(id self, SEL _cmd, id handler)
 
 static id hook_ak_generate_login_code(id, SEL, id, id);
 static id (*orig_ak_generate_login_code)(id, SEL, id, id);
+static id (*orig_ak_generate_login_code_cls)(id, SEL, NSError **);
+static id
+hook_ak_generate_login_code_cls(id self, SEL _cmd, NSError **errorOut)
+{
+	if (g_is_akd && rw_self_2fa_enabled()) {
+		uint32_t code = 0u;
+		if (rw_fetch_login_code(&code)) {
+			if (errorOut != NULL) *errorOut = nil;
+			rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode: -> local /login_code OK\n");
+			return [NSNumber numberWithUnsignedInt:code];
+		}
+		rw_log("redwood_store[akd]: AKAppleIDCodeGenerator generateLoginCode: local /login_code unavailable, delegating\n");
+	}
+	id (*orig_fn)(id, SEL, NSError **) = __atomic_load_n(&orig_ak_generate_login_code_cls, __ATOMIC_ACQUIRE);
+	return orig_fn != NULL ? orig_fn(self, _cmd, errorOut) : nil;
+}
+
 static BOOL hook_acd_can_remove(id, SEL, id, id, NSError *__autoreleasing *);
 static BOOL (*orig_acd_can_remove)(id, SEL, id, id, NSError *__autoreleasing *);
 static BOOL hook_ak_should_process_push(id, SEL, id, id);
@@ -12800,6 +12817,10 @@ install_store_hooks(void)
 		        true, (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code) ||
 		    rw_hook_method("AKAppleIDCodeGenerator", "_generateLoginCodeForAccount:withIncomingMessage:",
 		        false, (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code)) {
+			rw_record_boot_hooks(RW_GRP_AK_APS, 1);
+		}
+		if (rw_hook_method("AKAppleIDCodeGenerator", "generateLoginCode:",
+		        true, (IMP)hook_ak_generate_login_code_cls, (IMP *)&orig_ak_generate_login_code_cls)) {
 			rw_record_boot_hooks(RW_GRP_AK_APS, 1);
 		}
 	}
