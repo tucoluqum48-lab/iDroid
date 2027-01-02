@@ -97,6 +97,7 @@ static pthread_mutex_t g_storefront_mu = PTHREAD_MUTEX_INITIALIZER;
 static NSString *g_storefront = nil;
 static bool g_storefront_synced = false;
 static bool g_is_appstore = false;
+static NSString *const kRWAuthNativeNoRewriteProp = @"RWAuthNativeNoRewrite";
 static bool g_is_appstored = false;
 
 static void rw_log(const char *fmt, ...);
@@ -12310,8 +12311,8 @@ rw_auth_cfg_enforce_allowlist(NSMutableURLRequest *mreq, NSURLRequest *cookieSou
 		}
 	}
 	mreq.allHTTPHeaderFields = @{};
-	[mreq setValue:@RW_AUTH_NATIVE_MAC_UA_STR forHTTPHeaderField:@"User-Agent"];
-	[mreq setValue:@RW_AUTH_NATIVE_MAC_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
+	[mreq setValue:@RW_AUTH_NATIVE_MAC_PET_UA_STR forHTTPHeaderField:@"User-Agent"];
+	[mreq setValue:@RW_AUTH_NATIVE_MAC_PET_APP_STR forHTTPHeaderField:@"X-Apple-Client-Application"];
 	[mreq setValue:@"application/x-www-form-urlencoded; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
 	[mreq setValue:@"en" forHTTPHeaderField:@"Accept-Language"];
 	[mreq setValue:sf forHTTPHeaderField:@"X-Apple-Store-Front"];
@@ -21835,9 +21836,9 @@ rw_dd_maybe_rewrite_native_buy_dialog(id data, id task, NSURL *fallbackURL, bool
 	    ^NSMutableDictionary<NSString *, NSString *> *(bool isMac, NSString *tok, NSString *ck, NSString *sf) {
 		NSMutableDictionary<NSString *, NSString *> *h = [NSMutableDictionary dictionaryWithCapacity:12];
 		rw_dd_set_header_ci(h, @"User-Agent",
-		    isMac ? @RW_AUTH_NATIVE_MAC_UA_STR : @RW_AUTH_NATIVE_MAC_UA_STR);
+		    isMac ? @RW_AUTH_NATIVE_MAC_PET_UA_STR : @RW_AUTH_NATIVE_MAC_PET_UA_STR);
 		rw_dd_set_header_ci(h, @"X-Apple-Client-Application",
-		    isMac ? @RW_AUTH_NATIVE_MAC_APP_STR : @RW_AUTH_NATIVE_MAC_APP_STR);
+		    isMac ? @RW_AUTH_NATIVE_MAC_PET_APP_STR : @RW_AUTH_NATIVE_MAC_PET_APP_STR);
 		rw_dd_set_header_ci(h, @"Accept", @"*/*");
 		rw_dd_set_header_ci(h, @"Accept-Language", isMac ? @"en-US" : @"en");
 		rw_dd_set_header_ci(h, @"Content-Type", @"application/x-www-form-urlencoded; charset=utf-8");
@@ -21862,7 +21863,7 @@ rw_dd_maybe_rewrite_native_buy_dialog(id data, id task, NSURL *fallbackURL, bool
 	NSMutableDictionary<NSString *, NSString *> * (^buildCleanDdHeaders)(NSString *, NSString *) =
 	    ^NSMutableDictionary<NSString *, NSString *> *(NSString *ck, NSString *sf) {
 		NSMutableDictionary<NSString *, NSString *> *h = [NSMutableDictionary dictionaryWithCapacity:10];
-		rw_dd_set_header_ci(h, @"User-Agent", @RW_AUTH_NATIVE_MAC_UA_STR);
+		rw_dd_set_header_ci(h, @"User-Agent", @RW_AUTH_NATIVE_MAC_PET_UA_STR);
 		rw_dd_set_header_ci(h, @"Accept", @"*/*");
 		rw_dd_set_header_ci(h, @"Accept-Language", @"en-US");
 		rw_dd_set_header_ci(h, @"Content-Type", @"application/x-www-form-urlencoded; charset=utf-8");
