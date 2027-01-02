@@ -12626,6 +12626,7 @@ hook_fa_fetch_start(id self, SEL _cmd, id handler)
 }
 
 static id hook_ak_generate_login_code(id, SEL, id, id);
+static id hook_ak_generate_login_code_cls(id, SEL, NSError **);
 static id (*orig_ak_generate_login_code)(id, SEL, id, id);
 static id (*orig_ak_generate_login_code_cls)(id, SEL, NSError **);
 
