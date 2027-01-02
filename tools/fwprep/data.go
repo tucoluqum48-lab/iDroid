@@ -62,7 +62,7 @@ func ensureStorePaths(root string) error {
 	}{
 		{"hakios_sapd/anisette_url.txt", "http://127.0.0.1:6969\n"},
 		{"hakios_sapd/cdpd_guard.txt", "1\n"},
-		{"hakios_sapd/auth_native_mode.txt", "fast\n"},
+		{"hakios_sapd/auth_native_mode.txt", "mac-pet\n"},
 	} {
 		p := filepath.Join(v, cfg.rel)
 		if _, err := os.Lstat(p); os.IsNotExist(err) {
