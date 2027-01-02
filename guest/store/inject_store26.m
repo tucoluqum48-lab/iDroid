@@ -10932,6 +10932,9 @@ hook_ak_ctx_init_coder(__attribute__((ns_consumed)) id self, SEL _cmd, id coder)
 static id (*orig_ams_auth_perf)(id, SEL);
 static id (*orig_amsui_auth_perf)(id, SEL);
 
+static NSString *g_ams_idms_tok = nil;
+static pthread_mutex_t g_ams_idms_mu = PTHREAD_MUTEX_INITIALIZER;
+
 static void
 rw_ams_auth_try_capture_direct(id self, id req, id acct, long credSource, unsigned long atype, const char *srcTag)
 {
@@ -11038,6 +11041,23 @@ rw_trace_ams_auth_task(id self, SEL _cmd, id (*orig_fn)(id, SEL), const char *ta
 					id ar = ((id (*)(id, SEL))objc_msgSend)(res, sel_registerName("authenticationResults"));
 					if ([ar isKindOfClass:[NSDictionary class]]) {
 						rw_diag_collect_dict_keys((NSDictionary *)ar, arKeys, sizeof(arKeys));
+					}
+				}
+				if (res != nil && [res respondsToSelector:sel_registerName("authenticationResults")]) {
+					id ar2 = ((id (*)(id, SEL))objc_msgSend)(res, sel_registerName("authenticationResults"));
+					if ([ar2 isKindOfClass:[NSDictionary class]]) {
+						id tk2 = ((NSDictionary *)ar2)[@"AKIDMSToken"];
+						if (tk2 != nil) {
+							NSString *s2 = nil;
+							if ([tk2 isKindOfClass:[NSString class]]) s2 = (NSString *)tk2;
+							else if ([tk2 isKindOfClass:[NSData class]]) s2 = [[NSString alloc] initWithData:(NSData *)tk2 encoding:NSUTF8StringEncoding];
+							if (s2.length > 0u) {
+								pthread_mutex_lock(&g_ams_idms_mu);
+								g_ams_idms_tok = [s2 copy];
+								pthread_mutex_unlock(&g_ams_idms_mu);
+							}
+							rw_log("redwood_store[%s]: AMSAuth AKIDMSToken cls=%s slen=%lu\n", g_proc, object_getClassName(tk2), (unsigned long)(s2 != nil ? s2.length : 0u));
+						}
 					}
 				}
 				int activePresent = 0;
@@ -21636,6 +21656,12 @@ rw_dd_maybe_rewrite_native_buy_dialog(id data, id task, NSURL *fallbackURL, bool
 	NSString *pet = rw_ps_copy_recent_pet(120000LL);
 	const char *acctSrc = "none";
 	NSString *acctTok = rw_dd_resolve_secure_token(acct, snapBuyXtok, snapAnyXtok, &acctSrc);
+	if (acctTok == nil || acctTok.length == 0u) {
+		pthread_mutex_lock(&g_ams_idms_mu);
+		NSString *tAms = g_ams_idms_tok;
+		pthread_mutex_unlock(&g_ams_idms_mu);
+		if (tAms.length > 0u) { acctTok = tAms; acctSrc = "ams_idms"; }
+	}
 	const char *tokCands[5] = { NULL, NULL, NULL, NULL, NULL };
 	const char *srcCands[5] = { NULL, NULL, NULL, NULL, NULL };
 	size_t tokCount = rw_dd_collect_fallback_tokens_ex(
