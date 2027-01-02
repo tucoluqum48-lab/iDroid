@@ -5101,163 +5101,14 @@ rw_sapd_make_async_promise(id data, id (^fallbackBlock)(void), const char *label
 	return mp;
 }
 
-typedef enum {
-	RW_SAPD_OP_SIGN_200 = 0,
-	RW_SAPD_OP_PRIME_210 = 1,
-	RW_SAPD_OP_VERIFY_PRIME_210 = 2,
-	RW_SAPD_OP_SIGN_210 = 3,
-} rw_sapd_op_t;
-
-static inline const char *
-rw_sapd_endpoint_for_op(rw_sapd_op_t op)
-{
-	switch (op) {
-	case RW_SAPD_OP_PRIME_210:
-		return "http://127.0.0.1:8099/prime";
-	case RW_SAPD_OP_VERIFY_PRIME_210:
-		return "http://127.0.0.1:8099/verify-prime";
-	case RW_SAPD_OP_SIGN_210:
-		return "http://127.0.0.1:8099/prime-sign";
-	case RW_SAPD_OP_SIGN_200:
-	default:
-		return "http://127.0.0.1:8099/sign";
-	}
-}
-
-static inline bool
-rw_sapd_input_len_valid(rw_sapd_op_t op, size_t len)
-{
-	if (op == RW_SAPD_OP_PRIME_210) {
-		return len <= (4u * 1024u * 1024u);
-	}
-	if (op == RW_SAPD_OP_VERIFY_PRIME_210) {
-		return len > 0u && len <= 65536u;
-	}
-	return len > 0u && len <= (4u * 1024u * 1024u);
-}
-
-static NSData *
-rw_sapd_post_op(rw_sapd_op_t op, NSData *data, int64_t timeout_sec, long *status_out)
-{
-	if (status_out != NULL) {
-		*status_out = 0L;
-	}
-	if (t_in_sapd_sign > 0) {
-		return nil;
-	}
-	NSData *payload = data;
-	if (payload == nil) {
-		if (op != RW_SAPD_OP_PRIME_210) {
-			return nil;
-		}
-		payload = [NSData data];
-	} else if (![payload isKindOfClass:[NSData class]]) {
-		return nil;
-	}
-	if (!rw_sapd_input_len_valid(op, (size_t)payload.length)) {
-		return nil;
-	}
-	if (rw_cb_is_open(&g_sapd_cb_mu, &g_sapd_cb)) {
-		return nil;
-	}
-	const char *ep = rw_sapd_endpoint_for_op(op);
-	NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:ep]];
-	if (url == nil) {
-		return nil;
-	}
-	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
-	req.HTTPMethod = @"POST";
-	req.HTTPBody = payload;
-	[req setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
-
-	t_in_sapd_sign++;
-	long status = 0;
-	NSData *body = rw_sync_http_request(rw_sapd_session(), req, timeout_sec, 65536u, &status, NULL);
-	t_in_sapd_sign--;
-	if (status_out != NULL) {
-		*status_out = status;
-	}
-	if (status > 0) {
-		rw_cb_ok(&g_sapd_cb_mu, &g_sapd_cb);
-	} else {
-		rw_cb_fail(&g_sapd_cb_mu, &g_sapd_cb, 2000LL, 16000LL);
-	}
-	return (status == 200 && body.length > 0) ? body : nil;
-}
-
-
-static NSData *
-rw_sapd_prime(NSData *data)
-{
-	return rw_sapd_post_op(RW_SAPD_OP_PRIME_210, data, 20, NULL);
-}
-
-static bool
-rw_sapd_verify_prime(NSData *sig)
-{
-	long st = 0L;
-	(void)rw_sapd_post_op(RW_SAPD_OP_VERIFY_PRIME_210, sig, 10, &st);
-	return st == 200L;
-}
-
-static NSData *
-rw_sapd_prime_sign(NSData *data)
-{
-	return rw_sapd_post_op(RW_SAPD_OP_SIGN_210, data, 15, NULL);
-}
-
-
-typedef id (*rw_mescal_init_fn_t)(__attribute__((ns_consumed)) id, SEL, NSInteger)
-    __attribute__((ns_returns_retained));
-static rw_mescal_init_fn_t orig_mescal_session_initType = NULL;
-static const void *kRwMescalPrimeKey = &kRwMescalPrimeKey;
-
-static bool
-rw_mescal_session_is_prime(id sess)
-{
-	return sess != nil && objc_getAssociatedObject(sess, kRwMescalPrimeKey) != nil;
-}
-
-static void
-rw_mescal_session_mark_prime(id sess)
-{
-	if (sess != nil) {
-		objc_setAssociatedObject(sess, kRwMescalPrimeKey, @YES, OBJC_ASSOCIATION_RETAIN);
-	}
-}
-
-__attribute__((ns_returns_retained))
-static id
-hook_mescal_session_initType(__attribute__((ns_consumed)) id self, SEL _cmd, NSInteger type)
-{
-	id res = orig_mescal_session_initType != NULL ? orig_mescal_session_initType(self, _cmd, type) : nil;
-	if (res != nil && type == 2) {
-		rw_mescal_session_mark_prime(res);
-	}
-	return res;
-}
-
-static NSData *
-rw_mescal_sign_for_session(id sess, NSData *data)
-{
-	if (rw_mescal_session_is_prime(sess)) {
-		NSData *psig = rw_sapd_prime_sign(data);
-		if (psig.length > 0) {
-			return psig;
-		}
-	}
-	return rw_sapd_sign(data);
-}
-
 static id (*orig_mescal_session_signErr)(id, SEL, id, id, NSError *__autoreleasing *);
 static id
 hook_mescal_session_signErr(id self, SEL _cmd, id data, id bag, NSError *__autoreleasing *error)
 {
-	NSData *sig = rw_mescal_sign_for_session(self, data);
+	NSData *sig = rw_sapd_sign(data);
 	if (sig.length > 0) {
-		rw_log("redwood_store[%s]: mescal signData:bag:error: prime=%d %lu -> %lu B\n",
-		    g_proc, rw_mescal_session_is_prime(self) ? 1 : 0,
-		    (unsigned long)[(NSData *)data length], (unsigned long)sig.length);
+		rw_log("redwood_store[%s]: mescal signData:bag:error: %lu -> %lu B\n",
+		    g_proc, (unsigned long)[(NSData *)data length], (unsigned long)sig.length);
 		if (error != NULL) {
 			*error = nil;
 		}
@@ -5270,107 +5121,18 @@ static id (*orig_mescal_session_signBag)(id, SEL, id, id);
 static id
 hook_mescal_session_signBag(id self, SEL _cmd, id data, id bag)
 {
-	NSData *sig = rw_mescal_sign_for_session(self, data);
-	Class promiseCls = objc_getClass("AMSPromise");
-	if (sig.length > 0 && promiseCls != Nil) {
-		id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), sig);
-		if (p != nil) {
-			rw_log("redwood_store[%s]: mescal session signData:bag: prime=%d %lu -> %lu B\n",
-			    g_proc, rw_mescal_session_is_prime(self) ? 1 : 0,
-			    (unsigned long)[(NSData *)data length], (unsigned long)sig.length);
-			return p;
-		}
-	}
-	return orig_mescal_session_signBag != NULL ? orig_mescal_session_signBag(self, _cmd, data, bag) : nil;
+	return rw_sapd_make_async_promise(data, ^id {
+		return orig_mescal_session_signBag != NULL ? orig_mescal_session_signBag(self, _cmd, data, bag) : nil;
+	}, "mescal session signData:bag:");
 }
 
-static id (*orig_mescal_session_primeSigBag)(id, SEL, id, id);
+static id (*orig_mescal_sigPromise)(id, SEL, id, NSInteger, id);
 static id
-hook_mescal_session_primeSigBag(id self, SEL _cmd, id data, id bag)
+hook_mescal_sigPromise(id self, SEL _cmd, id data, NSInteger type, id bag)
 {
-	rw_mescal_session_mark_prime(self);
-	NSData *sig = rw_sapd_prime(data);
-	Class promiseCls = objc_getClass("AMSPromise");
-	if (sig.length > 0 && promiseCls != Nil) {
-		id p = ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), sig);
-		if (p != nil) {
-			rw_log("redwood_store[%s]: mescal primeSignatureForData:bag: %lu -> %lu B\n",
-			    g_proc, (unsigned long)(data != nil ? [(NSData *)data length] : 0u),
-			    (unsigned long)sig.length);
-			return p;
-		}
-	}
-	return orig_mescal_session_primeSigBag != NULL ? orig_mescal_session_primeSigBag(self, _cmd, data, bag) : nil;
-}
-
-static id (*orig_mescal_session_primeSigErr)(id, SEL, id, id, NSError *__autoreleasing *);
-static id
-hook_mescal_session_primeSigErr(id self, SEL _cmd, id data, id bag, NSError *__autoreleasing *error)
-{
-	rw_mescal_session_mark_prime(self);
-	NSData *sig = rw_sapd_prime(data);
-	if (sig.length > 0) {
-		rw_log("redwood_store[%s]: mescal primeSignatureForData:bag:error: %lu -> %lu B\n",
-		    g_proc, (unsigned long)(data != nil ? [(NSData *)data length] : 0u),
-		    (unsigned long)sig.length);
-		if (error != NULL) {
-			*error = nil;
-		}
-		return sig;
-	}
-	return orig_mescal_session_primeSigErr != NULL ? orig_mescal_session_primeSigErr(self, _cmd, data, bag, error) : nil;
-}
-
-static id (*orig_mescal_session_verifyPrime)(id, SEL, id);
-static id
-hook_mescal_session_verifyPrime(id self, SEL _cmd, id sig)
-{
-	rw_mescal_session_mark_prime(self);
-	if ([sig isKindOfClass:[NSData class]] && rw_sapd_verify_prime((NSData *)sig)) {
-		Class binCls = objc_getClass("AMSBinaryPromise");
-		if (binCls != Nil) {
-			id bp = ((id (*)(id, SEL))objc_msgSend)((id)binCls, sel_registerName("promiseWithSuccess"));
-			if (bp != nil) {
-				rw_log("redwood_store[%s]: mescal verifyPrimeSignature: %lu B -> ok\n",
-				    g_proc, (unsigned long)[(NSData *)sig length]);
-				return bp;
-			}
-		}
-	}
-	return orig_mescal_session_verifyPrime != NULL ? orig_mescal_session_verifyPrime(self, _cmd, sig) : nil;
-}
-
-static BOOL (*orig_mescal_session_verifyPrimeErr)(id, SEL, id, NSError *__autoreleasing *);
-static BOOL
-hook_mescal_session_verifyPrimeErr(id self, SEL _cmd, id sig, NSError *__autoreleasing *error)
-{
-	rw_mescal_session_mark_prime(self);
-	if ([sig isKindOfClass:[NSData class]] && rw_sapd_verify_prime((NSData *)sig)) {
-		rw_log("redwood_store[%s]: mescal verifyPrimeSignature:error: %lu B -> ok\n",
-		    g_proc, (unsigned long)[(NSData *)sig length]);
-		if (error != NULL) {
-			*error = nil;
-		}
-		return YES;
-	}
-	return orig_mescal_session_verifyPrimeErr != NULL ? orig_mescal_session_verifyPrimeErr(self, _cmd, sig, error) : NO;
-}
-
-static id (*orig_fp_primingSignData)(id, SEL, id, NSError *__autoreleasing *);
-static id
-hook_fp_primingSignData(id self, SEL _cmd, id data, NSError *__autoreleasing *error)
-{
-	NSData *sig = rw_sapd_prime(data);
-	if (sig.length > 0) {
-		rw_log("redwood_store[%s]: mescal fp primingSignatureForData %lu -> %lu B\n",
-		    g_proc, (unsigned long)(data != nil ? [(NSData *)data length] : 0u),
-		    (unsigned long)sig.length);
-		if (error != NULL) {
-			*error = nil;
-		}
-		return sig;
-	}
-	return orig_fp_primingSignData != NULL ? orig_fp_primingSignData(self, _cmd, data, error) : nil;
+	return rw_sapd_make_async_promise(data, ^id {
+		return orig_mescal_sigPromise != NULL ? orig_mescal_sigPromise(self, _cmd, data, type, bag) : nil;
+	}, "mescal signaturePromiseFromData");
 }
 
 static id (*orig_mescal_sigPromise)(id, SEL, id, NSInteger, id);
@@ -6665,24 +6427,12 @@ install_mescal_hooks(void)
 		int cnt = 0;
 		cnt += rw_hook_method("AMSMescalSession", "signData:bag:error:", false,
 		    (IMP)hook_mescal_session_signErr, (IMP *)&orig_mescal_session_signErr) ? 1 : 0;
-		cnt += rw_hook_method("AMSMescalSession", "initWithType:", false,
-		    (IMP)hook_mescal_session_initType, (IMP *)&orig_mescal_session_initType) ? 1 : 0;
-		cnt += rw_hook_method("AMSMescalSession", "primeSignatureForData:bag:", false,
-		    (IMP)hook_mescal_session_primeSigBag, (IMP *)&orig_mescal_session_primeSigBag) ? 1 : 0;
-		cnt += rw_hook_method("AMSMescalSession", "primeSignatureForData:bag:error:", false,
-		    (IMP)hook_mescal_session_primeSigErr, (IMP *)&orig_mescal_session_primeSigErr) ? 1 : 0;
-		cnt += rw_hook_method("AMSMescalSession", "verifyPrimeSignature:", false,
-		    (IMP)hook_mescal_session_verifyPrime, (IMP *)&orig_mescal_session_verifyPrime) ? 1 : 0;
-		cnt += rw_hook_method("AMSMescalSession", "verifyPrimeSignature:error:", false,
-		    (IMP)hook_mescal_session_verifyPrimeErr, (IMP *)&orig_mescal_session_verifyPrimeErr) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescalSession", "signData:bag:", false,
 		    (IMP)hook_mescal_session_signBag, (IMP *)&orig_mescal_session_signBag) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescal", "signaturePromiseFromData:type:bag:", true,
 		    (IMP)hook_mescal_sigPromise, (IMP *)&orig_mescal_sigPromise) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescalFairPlay", "signData:error:", false,
 		    (IMP)hook_fp_signData, (IMP *)&orig_fp_signData) ? 1 : 0;
-		cnt += rw_hook_method("AMSMescalFairPlay", "primingSignatureForData:error:", false,
-		    (IMP)hook_fp_primingSignData, (IMP *)&orig_fp_primingSignData) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescalFairPlay", "initWithMescalType:logKey:error:", false,
 		    (IMP)hook_fp_initType, (IMP *)&orig_fp_initType) ? 1 : 0;
 		cnt += rw_hook_method("AMSMescalFairPlay", "exchangeData:error:", false,
